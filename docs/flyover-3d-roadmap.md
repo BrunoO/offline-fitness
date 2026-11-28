@@ -8,7 +8,7 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
 
 - [x] Unified 2.5D / 3D flyover screen with live mode toggle and automatic 2.5D fallback on 3D init errors
 - [x] Continuous 60 fps `Choreographer` camera flight with damped look-ahead heading and smoothed `ABSOLUTE` camera altitude
-- [x] 12 s full-Earth-to-valley ease-in-out orbital dive (`12,000 km`, North-up `0°` heading & `0°` tilt → smooth rotation & pitch to starting trail in final 35%)
+- [x] 12 s full-Earth-to-valley ease-in-out orbital dive (`24,000 km` `SATELLITE`, North-up `0°` heading & `0°` tilt → smooth rotation & pitch to starting trail in final 35%, restoring `HYBRID` on arrival)
 - [x] Progressive ground-clamped `9 px` palette-colored track (`CLAMP_TO_GROUND`, white halo, `1.5 m` fidelity matching 2.5D)
 - [x] Sport-adaptive base speed & framing, `Drone` / `Heli` / `Chase` presets, and Theater Mode
 - [x] Terrain-reactive camera ("auto-drama": wider on steep climbs `> 5%`, tighter on fast descents `< -4%`)

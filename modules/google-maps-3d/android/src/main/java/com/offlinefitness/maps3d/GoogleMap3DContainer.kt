@@ -447,7 +447,9 @@ class GoogleMap3DContainer(
     }
     if (next == currentMapMode) return
     currentMapMode = next
-    googleMap3D?.setMapMode(next)
+    if (!isInitialGliding) {
+      googleMap3D?.setMapMode(next)
+    }
   }
 
   fun restartFlyover() {
@@ -777,6 +779,9 @@ class GoogleMap3DContainer(
     glideStartTimeNanos = 0L
     isInitialGliding = true
     try {
+      // Use clean SATELLITE mode during the orbital dive: shows an uncluttered full Earth
+      // and avoids Maps3DDynamite TextEngine/Skia drawGlyphs crashes across global label LODs.
+      map.setMapMode(Map3DMode.SATELLITE)
       map.setCamera(
         buildCamera(
           point = sampled.point,
@@ -793,10 +798,18 @@ class GoogleMap3DContainer(
   }
 
   private fun stopInitialGlide() {
+    val wasGliding = isInitialGliding
     isInitialGliding = false
     glideStartTimeNanos = 0L
     glideTargetPoint = null
     Choreographer.getInstance().removeFrameCallback(initialGlideCallback)
+    if (wasGliding && !isDestroyed) {
+      try {
+        googleMap3D?.setMapMode(currentMapMode)
+      } catch (e: Exception) {
+        Log.w(TAG, "Error restoring map mode after initial glide", e)
+      }
+    }
   }
 
   private fun onInitialGlideFrame(frameTimeNanos: Long) {
@@ -1266,7 +1279,7 @@ class GoogleMap3DContainer(
     private const val MIN_BASE_SPEED_MPS = 20.0
     private const val MAX_BASE_SPEED_MPS = 400.0
     private const val INITIAL_FLY_TO_DURATION_MS = 12_000L
-    private const val INITIAL_OVERVIEW_RANGE_METERS = 12_000_000.0
+    private const val INITIAL_OVERVIEW_RANGE_METERS = 24_000_000.0
     private const val INITIAL_OVERVIEW_TILT_DEGREES = 0.0
     private const val INITIAL_TILT_START_FRACTION = 0.65
     private const val FINISH_ORBIT_DURATION_MS = 10_000L
