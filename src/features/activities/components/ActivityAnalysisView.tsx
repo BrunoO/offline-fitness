@@ -1691,7 +1691,7 @@ export function ActivityAnalysisView({
   const [scrubX, setScrubX] = useState<number | null>(null);
   const [isMatchSettingsVisible, setIsMatchSettingsVisible] = useState<boolean>(false);
   const [mapWidth, setMapWidth] = useState<number>(0);
-  const { loadedStream } = useLoadedStream(item);
+  const { loadedStream, isResolved: isStreamResolved } = useLoadedStream(item);
   const [overlayStream, setOverlayStream] = useState<ActivityStream | undefined>();
   const [selectedSimilarActivity, setSelectedSimilarActivity] = useState<Activity | null>(null);
   const streamLoadingIdRef = useRef<string | null>(null);
@@ -1728,17 +1728,24 @@ export function ActivityAnalysisView({
     setIouThreshold(getDefaultIoUThreshold(item));
   }, [item]);
 
-  // Heavy effect: re-runs only when item, activities, or IoU threshold changes.
-  // trackSimilarityThreshold intentionally excluded — it only filters the
-  // already-computed byTrack results, so changing it should not re-trigger
-  // findSimilarActivitiesByTrack (async file I/O against all similar activities).
+  // Heavy effect: re-runs only when item, activities, IoU threshold, or the
+  // loaded base stream changes. trackSimilarityThreshold intentionally excluded —
+  // it only filters the already-computed byTrack results, so changing it should
+  // not re-trigger findSimilarActivitiesByTrack (async file I/O against all
+  // similar activities). Gated on isStreamResolved so we can pass the already
+  // loaded base stream and avoid a duplicate disk read.
   useEffect(() => {
     if (!item) return;
+    if (!isStreamResolved) {
+      setSimilarActivities([]);
+      setSimilarActivitiesByTrack([]);
+      return;
+    }
     let cancelled = false;
     const similar = findSimilarActivities(item, allActivities, iouThreshold);
     setSimilarActivities(similar);
     if (similar.length > 0) {
-      findSimilarActivitiesByTrack(item, similar)
+      findSimilarActivitiesByTrack(item, similar, loadedStream?.streamSet)
         .then(byTrack => {
           if (!cancelled) setSimilarActivitiesByTrack(byTrack);
         })
@@ -1754,7 +1761,7 @@ export function ActivityAnalysisView({
     return () => {
       cancelled = true;
     };
-  }, [item, allActivities, iouThreshold]);
+  }, [item, allActivities, iouThreshold, isStreamResolved, loadedStream?.streamSet]);
 
   // Cheap effect: recalculates track trendline when the threshold or the raw
   // byTrack results change. Separated so threshold changes don't re-trigger

@@ -165,4 +165,21 @@ describe('findSimilarActivitiesByTrack', () => {
     const result = await findSimilarActivitiesByTrack(activity1, similarActivities);
     expect(result).toEqual([]);
   });
+
+  it('uses a preloaded base stream without re-reading the base activity', async () => {
+    mockGetActivityStreams.mockResolvedValue([
+      { activity: { id: '2' }, streamSet: { coordinates: track2 } },
+      { activity: { id: '3' }, streamSet: { coordinates: track3 } }
+    ] as unknown as Awaited<ReturnType<typeof fetchAndStoreStreams.getActivityStreams>>);
+
+    const similarActivities = [activity2, activity3];
+    const result = await findSimilarActivitiesByTrack(activity1, similarActivities, {
+      coordinates: track1,
+      altitude: [],
+      time: []
+    });
+
+    expect(mockGetActivityStreams).toHaveBeenCalledWith(similarActivities);
+    expect(result.map(r => r.activity.id)).toEqual(['2', '3']);
+  });
 });

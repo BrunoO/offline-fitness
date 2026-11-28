@@ -9,8 +9,12 @@ import { getActivityStreams } from '../services/fetchAndStoreStreams';
  */
 export function useLoadedStream(item: Activity): {
   loadedStream: ActivityWithStream | undefined;
+  isResolved: boolean;
 } {
-  const [loadedStream, setLoadedStream] = useState<ActivityWithStream | undefined>();
+  const [resolution, setResolution] = useState<{
+    id: string;
+    stream: ActivityWithStream | undefined;
+  } | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -23,19 +27,19 @@ export function useLoadedStream(item: Activity): {
         }
 
         if (streams.length > 0) {
-          setLoadedStream(streams[0]);
+          setResolution({ id: item.id, stream: streams[0] });
         } else {
           simpleLogger.warn('No stream found for activity in ActivityAnalysisView', {
             activityId: item.id
           });
-          setLoadedStream(undefined);
+          setResolution({ id: item.id, stream: undefined });
         }
       } catch (error) {
         if (!isMounted) {
           return;
         }
         simpleLogger.error('Error loading stream for ActivityAnalysisView:', error);
-        setLoadedStream(undefined);
+        setResolution({ id: item.id, stream: undefined });
       }
     };
 
@@ -46,5 +50,6 @@ export function useLoadedStream(item: Activity): {
     };
   }, [item]);
 
-  return { loadedStream };
+  const isResolved = resolution?.id === item.id;
+  return { loadedStream: isResolved ? resolution?.stream : undefined, isResolved };
 }

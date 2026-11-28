@@ -14,10 +14,11 @@ describe('useLoadedStream', () => {
   });
 
   it('returns undefined initially', () => {
-    mockGetActivityStreams.mockResolvedValue([]);
+    mockGetActivityStreams.mockReturnValue(new Promise(() => {}));
     const item = makeTestActivity({ id: 'act-1' });
     const { result } = renderHook(() => useLoadedStream(item));
     expect(result.current.loadedStream).toBeUndefined();
+    expect(result.current.isResolved).toBe(false);
   });
 
   it('loads the stream when available', async () => {
@@ -26,6 +27,7 @@ describe('useLoadedStream', () => {
     const item = makeTestActivity({ id: 'act-1' });
     const { result } = renderHook(() => useLoadedStream(item));
     await waitFor(() => expect(result.current.loadedStream).toBe(stream));
+    expect(result.current.isResolved).toBe(true);
     expect(mockGetActivityStreams).toHaveBeenCalledWith([item]);
   });
 
@@ -33,7 +35,7 @@ describe('useLoadedStream', () => {
     mockGetActivityStreams.mockResolvedValue([]);
     const item = makeTestActivity({ id: 'act-1' });
     const { result } = renderHook(() => useLoadedStream(item));
-    await waitFor(() => expect(mockGetActivityStreams).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.isResolved).toBe(true));
     expect(result.current.loadedStream).toBeUndefined();
   });
 });

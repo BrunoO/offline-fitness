@@ -1,5 +1,5 @@
 import { getActivityStreams } from '@/features/activities/services/fetchAndStoreStreams';
-import { Activity, LatLng } from '../types/types';
+import { Activity, ActivityStream, LatLng } from '../types/types';
 import { simpleLogger } from './SimpleLogger';
 
 /** Half-width of the corridor around a track, in metres. */
@@ -241,7 +241,8 @@ export function compareTracks(
 
 export async function findSimilarActivitiesByTrack(
   activity: Activity,
-  similarActivities: Activity[]
+  similarActivities: Activity[],
+  baseStreamSet?: ActivityStream
 ): Promise<{ activity: Activity; similarity: number; reversed: boolean }[]> {
   if (similarActivities.length === 0) {
     return [];
@@ -249,26 +250,32 @@ export async function findSimilarActivitiesByTrack(
   simpleLogger.log(
     `Finding similar activities by track for activity ${activity.id} among ${similarActivities.length} candidates...`
   );
-  const streams = await getActivityStreams([activity, ...similarActivities]);
+
+  const preloadedCoordinates = baseStreamSet?.coordinates;
+  const hasPreloadedBase = Boolean(preloadedCoordinates && preloadedCoordinates.length > 0);
+  const streams = await getActivityStreams(
+    hasPreloadedBase ? similarActivities : [activity, ...similarActivities]
+  );
 
   simpleLogger.log(
-    `Found ${streams.length} streams out of ${similarActivities.length + 1} activities`,
+    `Found ${streams.length} streams out of ${similarActivities.length + (hasPreloadedBase ? 0 : 1)} activities`,
     {
       activityId: activity.id,
       similarCount: similarActivities.length,
       streamsFound: streams.length,
-      missingStreams: similarActivities.length + 1 - streams.length
+      missingStreams: similarActivities.length + (hasPreloadedBase ? 0 : 1) - streams.length,
+      preloadedBase: hasPreloadedBase
     }
   );
 
-  const activityStream = streams.find(s => s.activity.id === activity.id);
+  const baseCoordinates = hasPreloadedBase
+    ? preloadedCoordinates
+    : streams.find(s => s.activity.id === activity.id)?.streamSet.coordinates;
 
-  if (!activityStream?.streamSet.coordinates) {
+  if (!baseCoordinates || baseCoordinates.length === 0) {
     simpleLogger.warn(`No stream found for current activity ${activity.id}`, {
       activityId: activity.id,
-      hasStream: !!activityStream,
-      hasCoordinates: !!activityStream?.streamSet.coordinates,
-      coordinatesLength: activityStream?.streamSet.coordinates?.length || 0
+      hasPreloadedBase
     });
     return [];
   }
@@ -287,7 +294,7 @@ export async function findSimilarActivitiesByTrack(
     }
 
     const { similarity, reversed } = compareTracks(
-      activityStream.streamSet.coordinates,
+      baseCoordinates,
       otherActivityStream.streamSet.coordinates
     );
     return { activity: otherActivity, similarity, reversed };

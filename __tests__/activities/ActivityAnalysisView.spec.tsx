@@ -56,7 +56,7 @@ const sampleStream2: ActivityStream = {
 jest.mock('@/features/activities/hooks/useLoadedStream', () => ({
   useLoadedStream: () => ({
     loadedStream: { streamSet: sampleStream1 },
-    loadingStream: false
+    isResolved: true
   })
 }));
 

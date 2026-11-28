@@ -1,5 +1,5 @@
 import React, { JSX, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme';
@@ -63,6 +63,14 @@ export function ActivityDetailScreen({
   const [editModalVisible, setEditModalVisible] = useState<boolean>(Boolean(initialOpenEdit));
   const [rawStream, setRawStream] = useState<StreamSet | null>(null);
   const [streamVersion, setStreamVersion] = useState<number>(0);
+  const [isReady, setIsReady] = useState(false);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      setIsReady(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     if (initialOpenEdit) {
@@ -72,17 +80,19 @@ export function ActivityDetailScreen({
 
   useEffect(() => {
     let active = true;
-    if (activity) {
+    if (editModalVisible && activity) {
       void loadRawStreamForActivity(activity).then(stream => {
         if (active) {
           setRawStream(stream);
         }
       });
+    } else {
+      setRawStream(null);
     }
     return () => {
       active = false;
     };
-  }, [activity, streamVersion]);
+  }, [editModalVisible, activity, streamVersion]);
 
   const handleOpenEdit = useCallback(() => {
     setEditModalVisible(true);
@@ -118,6 +128,14 @@ export function ActivityDetailScreen({
     return (
       <View style={[styles.container, styles.emptyContainer, { paddingBottom: insets.bottom }]}>
         <Text style={styles.emptyText}>Activity not found or has been deleted.</Text>
+      </View>
+    );
+  }
+
+  if (!isReady) {
+    return (
+      <View style={[styles.container, styles.emptyContainer, { paddingBottom: insets.bottom }]}>
+        <ActivityIndicator color={theme.primary} />
       </View>
     );
   }
