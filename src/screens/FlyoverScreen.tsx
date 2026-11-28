@@ -337,8 +337,9 @@ function use3DPlaybackBridge(
     pendingSeek3DRef.current = null;
     resumeAfterReadyRef.current = false;
     setInitialProgress3D(undefined);
-    if (pending !== null && pending <= 0) {
-      void map3DRef.current?.seekTo(0);
+    // Always seek as a fallback: initialProgress prop may race with coordinates/applyTrack.
+    if (pending !== null) {
+      void map3DRef.current?.seekTo(pending * 100);
     }
     if (shouldResume) {
       setIsPlaying3D(true);

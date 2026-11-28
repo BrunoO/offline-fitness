@@ -469,7 +469,10 @@ class GoogleMap3DContainer(
     val clamped = progressPercent.coerceIn(0.0, 100.0)
     if (googleMap3D == null || currentTrack.size < 2) {
       pendingSeekProgress = clamped
+      return
     }
+    // Prop-order race safety: if the track is already applied, snap immediately.
+    seekTo(clamped)
   }
 
   fun restartFlyover() {

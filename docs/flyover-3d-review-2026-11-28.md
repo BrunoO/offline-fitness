@@ -2,7 +2,12 @@
 
 ## Scope
 
-Reviewed today’s 3D flyover work (commits `7e2e11c1..74efe6a2`) plus the unstaged change in `GoogleMap3DContainer.kt`.
+Initial review covered today’s 3D flyover work (commits `7e2e11c1..74efe6a2`). This assessment updates that review against the current working tree.
+
+Current working-tree state assessed:
+- Latest commit: `b5d442a 2026-11-28 fix(maps3d): use 24,000km SATELLITE orbital dive to prevent drawGlyphs crash and show full Earth`
+- Unstaged changes: `GoogleMap3DContainer.kt`, `GoogleMaps3DModule.kt`, `GoogleMaps3D.types.ts`, `GoogleMap3DFlyover.tsx`, `src/screens/FlyoverScreen.tsx`
+- Untracked: this review doc
 
 Files reviewed:
 - `src/screens/FlyoverScreen.tsx`
@@ -16,32 +21,32 @@ Files reviewed:
 - Integration context: `src/features/maps/hooks/useFlyoverPlayback.ts`
 
 Notes:
-- Review is static + git-history based; no Android runtime validation was run.
-- There is currently an unstaged Kotlin change in `GoogleMap3DContainer.kt` (initial-glide SATELLITE mode defer/restore, overview range `24,000,000m`). Findings include that current working-tree state.
+- Assessment is static + git-diff based; no Android runtime validation was run.
+- Line references in older finding descriptions may be stale after fixes; trust current status/resolution notes and cited current code where present.
 
 ## Findings
 
 ### HIGH-1 — Focus restore restarts the 12s orbital dive and flashes before snapping
 
-**Status:** Fixed  
-**Resolution:** Added `initialProgress` prop across `GoogleMaps3DModule.kt`, `GoogleMap3DContainer.kt`, `GoogleMaps3D.types.ts`, `GoogleMap3DFlyover.tsx`, and `FlyoverScreen.tsx`. When restoring a non-zero progress (e.g. `2.5D → 3D` switch or refocus), `initialProgress` is passed in the initial mount batch so native `applyTrackToMap` snaps straight to the restored distance (`restoredMidTrack`) instead of starting the 12 s orbital dive. Fresh `0%` mounts still run the 12 s full-Earth dive.  
+**Status:** Fixed (hardened 2026-11-28)  
+**Resolution:** Added `initialProgress` prop across `GoogleMaps3DModule.kt`, `GoogleMap3DContainer.kt`, `GoogleMaps3D.types.ts`, `GoogleMap3DFlyover.tsx`, and `FlyoverScreen.tsx`. `applyTrackToMap` snaps when `restoredMidTrack` (`initialSeek != null && initialSeek > 0.0`) instead of gliding. Hardening pass: `setInitialProgress` now applies immediately via `seekTo(clamped)` when map/track are already ready (prop-order race safety), and `handle3DMapReady` always seeks when `pending !== null` as an idempotent JS fallback.  
+**Assessment (2026-11-28, post-hardening):** The main race is covered by two layers: native initialProgress-before-applyTrack prevents the glide flash, JS seekTo fallback covers late prop ordering. Remaining minor behavior: a blur-at-0% restore kills the intro dive and snaps to 0 (different from a fresh mount) because `restoredMidTrack` is false for 0 and JS fallback seeks to 0.
+
 **Area:** JS/native restore lifecycle  
 **Files:**
-- `src/screens/FlyoverScreen.tsx:279-299` — 3D view is unmounted when `!isFocused`
-- `src/screens/FlyoverScreen.tsx:721-732` — blur saves pending seek with `resumeAfterReady=false`
-- `src/screens/FlyoverScreen.tsx:327-338` — pending seek is applied only in `onMapReady`
-- `modules/google-maps-3d/android/.../GoogleMap3DContainer.kt:525-542` — `applyTrackToMap` starts initial glide when not desired-playing
-- `modules/google-maps-3d/android/.../GoogleMap3DContainer.kt:766-798` — `flyCameraToInitialDistance` always starts full-Earth dive
-- `modules/google-maps-3d/android/.../GoogleMap3DContainer.kt:474-496` — native `seekTo` snaps after track is already applied
+- `src/screens/FlyoverScreen.tsx:279-304` — 3D view still unmounts when `!isFocused`
+- `src/screens/FlyoverScreen.tsx:321-351` — pending seek/initialProgress bridge; JS fallback seek
+- `src/screens/FlyoverScreen.tsx:724-744` — blur saves pending seek
+- `modules/google-maps-3d/android/.../GoogleMap3DContainer.kt:459-471` — `setInitialProgress` stores pending or applies immediately
+- `modules/google-maps-3d/android/.../GoogleMap3DContainer.kt:532-558` — `applyTrackToMap` restore snap/glide decision
 
-**Problem:** On blur, the 3D view unmounts. On refocus, a fresh native view mounts, `applyTrackToMap` starts the scenic dive to distance 0 because `desiredPlaying=false` and no native `pendingSeekProgress` is set. Later, JS `onMapReady` calls `seekTo`, which stops the glide and snaps to the saved position. The user sees an overview-globe flash and loses continuity.
+**Problem:** On blur, the 3D view unmounts. On remount, restore must snap to saved progress without replaying the 12s dive.
 
-**Impact:** Visible glitch on every navigation away/back; restore feels broken and brittle. Also any native restored seek (`initialSeek != null`) currently glides to the restored mid-track position instead of snapping, because the non-playing branch still calls `flyCameraToInitialDistance()`.
+**Impact:** Main restore flash/race addressed; minor 0%-restore behavior difference remains. Unmount-on-blur still adds lifecycle complexity.
 
-**Suggested fix:**
-- In native `applyTrackToMap`, snap instead of glide when restoring (`initialSeek != null`, or non-zero restore distance). Reserve `flyCameraToInitialDistance()` for fresh start-at-zero loads.
-- Avoid unmounting the 3D view on focus loss; prefer keeping it mounted and pausing/hiding it while blurred.
-- If unmount-on-blur remains, set a native pending seek before track application, not only after `onMapReady`.
+**Suggested follow-up:**
+- Consider not unmounting the 3D view on blur, or formalize a native restore snapshot.
+- If 0%-restore should preserve the intro dive, treat it explicitly (currently snaps).
 
 ---
 
@@ -244,7 +249,7 @@ Notes:
 
 ## Validation gaps
 
-- No automated coverage for 3D blur/focus restore (position + play state).
+- No automated coverage for 3D blur/focus restore (position + play state), including `initialProgress` prop-order races.
 - No automated coverage for replay-after-complete camera reset.
 - No automated coverage for pressing play during initial glide.
 - No automated coverage for JS/native 3D track distance/progress parity.
@@ -253,7 +258,7 @@ Notes:
 
 ## Suggested next debugging order
 
-1. Fix HIGH-1/HIGH-2 together (focus restore + play-state restore) — they share the same lifecycle path.
-2. Fix HIGH-3 (replay camera reset) — small, isolated native fix.
-3. Address HIGH-4 (HUD/camera track parity) — requires deciding the 3D source-of-truth contract.
-4. Tackle MED-1/MED-4 (glide/orbit interruption polish) after correctness issues are stable.
+1. Add regression tests for HIGH-1/HIGH-3/HIGH-4 fixes (restore, replay reset, track parity, prop-order race).
+2. Decide HIGH-2 product behavior (pause-on-blur by design vs resume-on-return) and document it explicitly in code/tests.
+3. Tackle MED-1/MED-2 UX polish after correctness is validated on device.
+4. Consider LOW-1 (keep 3D mounted-but-hidden on blur) if lifecycle edge cases persist.
