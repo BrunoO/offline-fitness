@@ -175,6 +175,7 @@ class GoogleMap3DContainer(
       addView(view)
       map3DView = view
       sharedMap3DView = view
+      reactContext?.let { ensureSharedLifecycleListener(it) }
 
       try {
         view.onCreate(null)
@@ -254,6 +255,9 @@ class GoogleMap3DContainer(
         view.onResume()
         isResumed = true
       }
+      if (sharedMap3DView === view) {
+        sharedViewIsRunning = true
+      }
     } catch (e: Exception) {
       Log.w(TAG, "Map3DView start/resume warning", e)
     }
@@ -269,6 +273,9 @@ class GoogleMap3DContainer(
       if (isStarted) {
         view.onStop()
         isStarted = false
+      }
+      if (sharedMap3DView === view) {
+        sharedViewIsRunning = false
       }
     } catch (e: Exception) {
       Log.w(TAG, "Map3DView pause/stop warning", e)
@@ -320,10 +327,13 @@ class GoogleMap3DContainer(
           if (sharedMap3DView === view) {
             sharedMap3DView = null
             sharedGoogleMap3D = null
+            sharedViewIsRunning = false
+            unregisterSharedLifecycleListener()
           }
         } else if (isSharedReuse && !sharedViewWasRunning) {
           // View was stopped (e.g. host paused); drop stale map handle for clean rebind.
           sharedGoogleMap3D = null
+          sharedViewIsRunning = false
         }
       } catch (e: Exception) {
         Log.w(TAG, "Error detaching/destroying Map3DView", e)
@@ -1342,6 +1352,63 @@ class GoogleMap3DContainer(
     private var activeInstance: WeakReference<GoogleMap3DContainer>? = null
     private var sharedMap3DView: Map3DView? = null
     private var sharedGoogleMap3D: GoogleMap3D? = null
+    private var sharedViewIsRunning: Boolean = false
+    private var sharedLifecycleContext: WeakReference<ReactContext>? = null
+    private var sharedLifecycleListener: LifecycleEventListener? = null
+    private val sharedMainHandler = Handler(Looper.getMainLooper())
+
+    private fun ensureSharedLifecycleListener(rc: ReactContext) {
+      if (sharedLifecycleListener != null && sharedLifecycleContext?.get() === rc) {
+        return
+      }
+      unregisterSharedLifecycleListener()
+      val listener = object : LifecycleEventListener {
+        override fun onHostResume() {
+          // Active container resumes the view when mounted; detached views stay paused until reused.
+        }
+
+        override fun onHostPause() {
+          sharedMainHandler.post {
+            // Only intervene when no active container owns the shared view.
+            if (activeInstance?.get() != null) return@post
+            val view = sharedMap3DView ?: return@post
+            if (!sharedViewIsRunning) return@post
+            try {
+              view.onPause()
+              view.onStop()
+            } catch (e: Exception) {
+              Log.w(TAG, "Error pausing detached shared Map3DView", e)
+            }
+            sharedViewIsRunning = false
+            sharedGoogleMap3D = null
+          }
+        }
+
+        override fun onHostDestroy() {
+          sharedMainHandler.post {
+            if (activeInstance?.get() != null) return@post
+            disposeSharedMapView()
+          }
+        }
+      }
+      rc.addLifecycleEventListener(listener)
+      sharedLifecycleContext = WeakReference(rc)
+      sharedLifecycleListener = listener
+    }
+
+    private fun unregisterSharedLifecycleListener() {
+      val listener = sharedLifecycleListener
+      val rc = sharedLifecycleContext?.get()
+      sharedLifecycleListener = null
+      sharedLifecycleContext = null
+      if (listener != null && rc != null) {
+        try {
+          rc.removeLifecycleEventListener(listener)
+        } catch (e: Exception) {
+          Log.w(TAG, "Error removing shared lifecycle listener", e)
+        }
+      }
+    }
 
     private fun isReusableSharedView(view: Map3DView, currentHostContext: Context): Boolean {
       val viewActivity = view.context as? Activity
@@ -1357,10 +1424,17 @@ class GoogleMap3DContainer(
 
     private fun disposeSharedMapView() {
       val view = sharedMap3DView
+      val wasRunning = sharedViewIsRunning
       sharedMap3DView = null
       sharedGoogleMap3D = null
+      sharedViewIsRunning = false
+      unregisterSharedLifecycleListener()
       if (view != null) {
         try {
+          if (wasRunning) {
+            view.onPause()
+            view.onStop()
+          }
           (view.parent as? ViewGroup)?.removeView(view)
           view.onDestroy()
         } catch (e: Exception) {
