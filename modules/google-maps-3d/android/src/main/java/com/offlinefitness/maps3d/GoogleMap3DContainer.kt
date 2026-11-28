@@ -780,7 +780,7 @@ class GoogleMap3DContainer(
       map.setCamera(
         buildCamera(
           point = sampled.point,
-          headingDegrees = heading,
+          headingDegrees = 0.0,
           tiltDegrees = INITIAL_OVERVIEW_TILT_DEGREES,
           rangeMeters = glideStartRange
         )
@@ -819,14 +819,17 @@ class GoogleMap3DContainer(
     val logStart = ln(glideStartRange)
     val logEnd = ln(glideEndRange)
     val currentRange = exp(logStart + (logEnd - logStart) * eased)
-    // Stay straight down (0 deg) during orbital descent so the Earth never leaves the screen,
-    // then smoothly pitch into the valley angle during the final 35% of the approach.
-    val tiltRaw = ((t - INITIAL_TILT_START_FRACTION) / (1.0 - INITIAL_TILT_START_FRACTION)).coerceIn(0.0, 1.0)
-    val tiltEased = tiltRaw * tiltRaw * (3.0 - 2.0 * tiltRaw)
-    val currentTilt = INITIAL_OVERVIEW_TILT_DEGREES + (glideEndTilt - INITIAL_OVERVIEW_TILT_DEGREES) * tiltEased
+    // Stay North-up (0 deg heading) and straight down (0 deg tilt) during orbital descent so
+    // the Earth is oriented naturally, then smoothly rotate and pitch into the starting trail
+    // during the final 35% of the approach.
+    val approachRaw = ((t - INITIAL_TILT_START_FRACTION) / (1.0 - INITIAL_TILT_START_FRACTION)).coerceIn(0.0, 1.0)
+    val approachEased = approachRaw * approachRaw * (3.0 - 2.0 * approachRaw)
+    val currentTilt = INITIAL_OVERVIEW_TILT_DEGREES + (glideEndTilt - INITIAL_OVERVIEW_TILT_DEGREES) * approachEased
+    val headingDelta = shortestSignedAngularDelta(0.0, glideHeadingDegrees)
+    val currentHeading = normalizeBearing(headingDelta * approachEased)
 
     try {
-      map.setCamera(buildCamera(target, glideHeadingDegrees, currentTilt, currentRange))
+      map.setCamera(buildCamera(target, currentHeading, currentTilt, currentRange))
     } catch (e: Exception) {
       Log.w(TAG, "Error updating initial glide frame", e)
     }
