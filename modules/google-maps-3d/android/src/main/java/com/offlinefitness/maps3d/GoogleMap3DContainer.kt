@@ -155,8 +155,13 @@ class GoogleMap3DContainer(
       addView(reusableView)
       map3DView = reusableView
       if (existingSharedMap != null) {
+        // Shared view was kept running on detach; sync container lifecycle state.
+        isStarted = true
+        isResumed = true
         onMap3DViewReady(existingSharedMap)
       } else {
+        // Shared view was stopped on detach or never bound; resume before requesting handle.
+        startAndResumeMap()
         try {
           reusableView.getMap3DViewAsync(this)
         } catch (e: Exception) {
@@ -295,14 +300,20 @@ class GoogleMap3DContainer(
     val view = map3DView
     map3DView = null
     if (view != null) {
+      val isSharedReuse = !destroySharedView && sharedMap3DView === view
+      val sharedViewWasRunning = isSharedReuse && (isResumed || isStarted)
       try {
-        if (isResumed) {
-          view.onPause()
-          isResumed = false
-        }
-        if (isStarted) {
-          view.onStop()
-          isStarted = false
+        if (sharedViewWasRunning) {
+          // Keep the shared view running for seamless reuse on next mount.
+        } else {
+          if (isResumed) {
+            view.onPause()
+            isResumed = false
+          }
+          if (isStarted) {
+            view.onStop()
+            isStarted = false
+          }
         }
         if (destroySharedView) {
           view.onDestroy()
@@ -310,6 +321,9 @@ class GoogleMap3DContainer(
             sharedMap3DView = null
             sharedGoogleMap3D = null
           }
+        } else if (isSharedReuse && !sharedViewWasRunning) {
+          // View was stopped (e.g. host paused); drop stale map handle for clean rebind.
+          sharedGoogleMap3D = null
         }
       } catch (e: Exception) {
         Log.w(TAG, "Error detaching/destroying Map3DView", e)
