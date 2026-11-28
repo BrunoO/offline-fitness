@@ -141,12 +141,13 @@ function coordinatesToStream(coords: Map3DCoordinate[]): ActivityStream {
   };
 }
 
-function streamTo3DCoordinates(stream: ActivityStream | null): Map3DCoordinate[] {
-  if (!stream || stream.coordinates.length === 0) return [];
-  return stream.coordinates.map((coord, index) => ({
-    latitude: coord.latitude,
-    longitude: coord.longitude,
-    altitude: Number.isFinite(stream.altitude[index]) ? stream.altitude[index] : 0
+function flyoverTrackTo3DCoordinates(
+  points: { latitude: number; longitude: number; altitude: number }[]
+): Map3DCoordinate[] {
+  return points.map(pt => ({
+    latitude: pt.latitude,
+    longitude: pt.longitude,
+    altitude: Number.isFinite(pt.altitude) ? pt.altitude : 0
   }));
 }
 
@@ -217,6 +218,7 @@ interface FlyoverMapBodyProps {
   cameraTilt: number;
   cameraRange: number;
   mapMode3D: Map3DModeType;
+  initialProgress3D?: number;
   mapType25D: MapType;
   cameraMode: FlyoverCameraMode;
   forceCameraTick: number;
@@ -244,6 +246,7 @@ function FlyoverMapBody({
   cameraTilt,
   cameraRange,
   mapMode3D,
+  initialProgress3D,
   mapType25D,
   cameraMode,
   forceCameraTick,
@@ -289,6 +292,8 @@ function FlyoverMapBody({
         cameraTilt={cameraTilt}
         cameraRange={cameraRange}
         mapMode={mapMode3D}
+        initialProgress={initialProgress3D}
+        smoothingToleranceMeters={0}
         onMapReady={on3DMapReady}
         onMapError={on3DMapError}
         onFlyoverProgress={on3DProgress}
@@ -316,12 +321,14 @@ function use3DPlaybackBridge(
   setIsPlaying3D: React.Dispatch<React.SetStateAction<boolean>>,
   map3DRef: React.RefObject<GoogleMaps3DViewRef | null>
 ) {
+  const [initialProgress3D, setInitialProgress3D] = useState<number | undefined>(undefined);
   const pendingSeek3DRef = useRef<number | null>(null);
   const resumeAfterReadyRef = useRef(false);
 
   const schedulePendingSeek3D = useCallback((progressRatio: number, resumeAfterReady = false) => {
     pendingSeek3DRef.current = progressRatio;
     resumeAfterReadyRef.current = resumeAfterReady;
+    setInitialProgress3D(progressRatio > 0 ? progressRatio * 100 : undefined);
   }, []);
 
   const handle3DMapReady = useCallback(() => {
@@ -329,8 +336,9 @@ function use3DPlaybackBridge(
     const shouldResume = resumeAfterReadyRef.current;
     pendingSeek3DRef.current = null;
     resumeAfterReadyRef.current = false;
-    if (pending !== null) {
-      void map3DRef.current?.seekTo(pending * 100);
+    setInitialProgress3D(undefined);
+    if (pending !== null && pending <= 0) {
+      void map3DRef.current?.seekTo(0);
     }
     if (shouldResume) {
       setIsPlaying3D(true);
@@ -354,6 +362,7 @@ function use3DPlaybackBridge(
   }, [setIsPlaying3D]);
 
   return {
+    initialProgress3D,
     schedulePendingSeek3D,
     handle3DMapReady,
     handle3DProgress,
@@ -691,13 +700,17 @@ export function FlyoverScreen() {
   } = useLoadedFlyoverStream(route.params?.activityId, route.params?.coordinates);
 
   const playback = useFlyoverPlayback(stream, { autoPlay: false, loop: false });
-  const coordinates3D = useMemo(() => streamTo3DCoordinates(stream), [stream]);
+  const coordinates3D = useMemo(
+    () => flyoverTrackTo3DCoordinates(playback.track.points),
+    [playback.track.points]
+  );
   const elevationSparkline = useMemo(
     () => buildElevationSparkline(playback.track),
     [playback.track]
   );
 
   const {
+    initialProgress3D,
     schedulePendingSeek3D,
     handle3DMapReady,
     handle3DProgress,
@@ -810,6 +823,7 @@ export function FlyoverScreen() {
         cameraTilt={camera3D.tilt}
         cameraRange={camera3D.range}
         mapMode3D={mapMode3D}
+        initialProgress3D={initialProgress3D}
         mapType25D={mapType25D}
         cameraMode={cameraMode}
         forceCameraTick={forceCameraTick}

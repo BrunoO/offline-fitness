@@ -25,6 +25,8 @@ export interface GoogleMap3DFlyoverProps {
   cameraTilt?: number;
   cameraRange?: number;
   mapMode?: Map3DModeType;
+  /** Optional initial progress percent (0-100) to snap to on mount instead of running the orbital dive. */
+  initialProgress?: number;
   /**
    * Optional Douglas-Peucker simplification tolerance in meters before sending
    * coordinates over the native bridge. Defaults to 1.5m (matching 2.5D fidelity).
@@ -87,6 +89,7 @@ export function GoogleMap3DFlyover({
   cameraTilt = DEFAULT_CAMERA_TILT,
   cameraRange = DEFAULT_CAMERA_RANGE,
   mapMode = 'HYBRID',
+  initialProgress,
   smoothingToleranceMeters = DEFAULT_SMOOTHING_TOLERANCE_METERS,
   onMapReady,
   onMapError,
@@ -149,6 +152,7 @@ export function GoogleMap3DFlyover({
         cameraTilt={cameraTilt}
         cameraRange={cameraRange}
         mapMode={mapMode}
+        initialProgress={initialProgress}
         onMapReady={onMapReady}
         onMapError={handleMapError}
         onFlyoverProgress={handleProgress}

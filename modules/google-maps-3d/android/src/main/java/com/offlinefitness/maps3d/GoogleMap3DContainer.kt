@@ -117,8 +117,9 @@ class GoogleMap3DContainer(
   private var lastPolylineDistanceMeters: Double = -1.0
   private var lastProgressEmitNanos: Long = 0L
 
-  // Initial regional-to-start eased dive state
+  // Initial regional-to-start eased dive & finish orbit state
   private var isInitialGliding: Boolean = false
+  private var isOrbitingFinish: Boolean = false
   private var glideStartTimeNanos: Long = 0L
   private var glideTargetPoint: TrackPoint? = null
   private var glideHeadingDegrees: Double = 0.0
@@ -193,6 +194,9 @@ class GoogleMap3DContainer(
     if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
       if (isInitialGliding) {
         stopInitialGlide()
+      }
+      if (isOrbitingFinish) {
+        stopFinishOrbit()
       }
       if (isAnimating && desiredPlaying) {
         desiredPlaying = false
@@ -388,6 +392,12 @@ class GoogleMap3DContainer(
     }
   }
 
+  private fun resetCameraFraming() {
+    hasSmoothedHeading = false
+    renderedTilt = cameraTilt
+    renderedRange = cameraRange
+  }
+
   fun setIsPlaying(playing: Boolean) {
     desiredPlaying = playing
     if (googleMap3D == null || currentTrack.size < 2) {
@@ -397,7 +407,7 @@ class GoogleMap3DContainer(
       if (isCompleted) {
         currentDistanceMeters = 0.0
         isCompleted = false
-        hasSmoothedHeading = false
+        resetCameraFraming()
         rebuildTraveledPolylineAtDistance(0.0)
         snapCameraToCurrentDistance()
         emitProgress(0.0)
@@ -452,6 +462,16 @@ class GoogleMap3DContainer(
     }
   }
 
+  fun setInitialProgress(progressPercent: Double?) {
+    if (progressPercent == null || !progressPercent.isFinite() || progressPercent <= 0.0) {
+      return
+    }
+    val clamped = progressPercent.coerceIn(0.0, 100.0)
+    if (googleMap3D == null || currentTrack.size < 2) {
+      pendingSeekProgress = clamped
+    }
+  }
+
   fun restartFlyover() {
     mainHandler.post {
       if (isDestroyed || googleMap3D == null || currentTrack.size < 2) return@post
@@ -459,9 +479,7 @@ class GoogleMap3DContainer(
       pendingSeekProgress = null
       currentDistanceMeters = 0.0
       isCompleted = false
-      hasSmoothedHeading = false
-      renderedTilt = cameraTilt
-      renderedRange = cameraRange
+      resetCameraFraming()
       rebuildTraveledPolylineAtDistance(0.0)
       snapCameraToCurrentDistance()
       emitProgress(0.0)
@@ -483,9 +501,7 @@ class GoogleMap3DContainer(
       pendingSeekProgress = null
       currentDistanceMeters = distanceForProgress(clamped)
       isCompleted = currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS
-      hasSmoothedHeading = false
-      renderedTilt = cameraTilt
-      renderedRange = cameraRange
+      resetCameraFraming()
       rebuildTraveledPolylineAtDistance(currentDistanceMeters)
       snapCameraToCurrentDistance()
       emitProgress(progressForDistance(currentDistanceMeters))
@@ -524,11 +540,10 @@ class GoogleMap3DContainer(
 
     val initialSeek = pendingSeekProgress
     pendingSeekProgress = null
+    val restoredMidTrack = initialSeek != null && initialSeek > 0.0
     currentDistanceMeters = if (initialSeek != null) distanceForProgress(initialSeek) else 0.0
     isCompleted = currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS
-    hasSmoothedHeading = false
-    renderedTilt = cameraTilt
-    renderedRange = cameraRange
+    resetCameraFraming()
     lastPolylineDistanceMeters = -1.0
 
     rebuildTraveledPolylineAtDistance(currentDistanceMeters)
@@ -537,6 +552,8 @@ class GoogleMap3DContainer(
     if (desiredPlaying && !isCompleted) {
       snapCameraToCurrentDistance()
       resumeFlyoverFromCurrentDistance()
+    } else if (restoredMidTrack) {
+      snapCameraToCurrentDistance()
     } else {
       flyCameraToInitialDistance()
     }
@@ -873,11 +890,23 @@ class GoogleMap3DContainer(
       cameraAltitudeMode()
     )
     try {
+      isOrbitingFinish = true
       map.flyCameraAround(
         FlyAroundOptions(orbitCamera, FINISH_ORBIT_DURATION_MS, FINISH_ORBIT_ROUNDS)
       )
     } catch (e: Exception) {
+      isOrbitingFinish = false
       Log.w(TAG, "Finish orbit warning", e)
+    }
+  }
+
+  private fun stopFinishOrbit() {
+    if (!isOrbitingFinish) return
+    isOrbitingFinish = false
+    try {
+      googleMap3D?.stopCameraAnimation()
+    } catch (e: Exception) {
+      Log.w(TAG, "Error stopping finish orbit", e)
     }
   }
 
@@ -1010,6 +1039,7 @@ class GoogleMap3DContainer(
 
   private fun stopFrameLoop() {
     stopInitialGlide()
+    stopFinishOrbit()
     isAnimating = false
     lastFrameTimeNanos = 0L
     Choreographer.getInstance().removeFrameCallback(frameCallback)

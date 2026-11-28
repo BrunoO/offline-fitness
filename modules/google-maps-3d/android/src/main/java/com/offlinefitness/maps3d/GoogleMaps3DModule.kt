@@ -52,6 +52,10 @@ class GoogleMaps3DModule : Module() {
         view.setMapMode(mapMode)
       }
 
+      Prop("initialProgress") { view: GoogleMap3DContainer, initialProgress: Double? ->
+        view.setInitialProgress(initialProgress)
+      }
+
       AsyncFunction("restartFlyover") { view: GoogleMap3DContainer ->
         view.restartFlyover()
       }

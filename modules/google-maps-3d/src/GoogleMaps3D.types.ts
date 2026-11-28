@@ -37,6 +37,7 @@ export interface GoogleMaps3DNativeViewProps {
   cameraTilt?: number;
   cameraRange?: number;
   mapMode?: Map3DModeType;
+  initialProgress?: number;
   onMapReady?: () => void;
   onMapError?: (event: NativeSyntheticEvent<Map3DErrorEventPayload>) => void;
   onFlyoverProgress?: (event: NativeSyntheticEvent<FlyoverProgressEventPayload>) => void;
