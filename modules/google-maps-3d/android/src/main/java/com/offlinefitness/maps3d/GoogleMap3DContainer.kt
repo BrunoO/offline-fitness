@@ -1,5 +1,6 @@
 package com.offlinefitness.maps3d
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.os.Handler
@@ -7,6 +8,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.ViewGroup
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactContext
 import com.google.android.gms.maps3d.GoogleMap3D
@@ -16,12 +18,10 @@ import com.google.android.gms.maps3d.model.AltitudeMode
 import com.google.android.gms.maps3d.model.Camera
 import com.google.android.gms.maps3d.model.CollisionBehavior
 import com.google.android.gms.maps3d.model.FlyAroundOptions
-import com.google.android.gms.maps3d.model.FlyToOptions
 import com.google.android.gms.maps3d.model.LatLngAltitude
 import com.google.android.gms.maps3d.model.Map3DMode
 import com.google.android.gms.maps3d.model.Marker
 import com.google.android.gms.maps3d.model.MarkerOptions
-import com.google.android.gms.maps3d.model.PinConfiguration
 import com.google.android.gms.maps3d.model.Polyline
 import com.google.android.gms.maps3d.model.PolylineOptions
 import expo.modules.kotlin.AppContext
@@ -32,6 +32,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -69,13 +70,17 @@ class GoogleMap3DContainer(
   private var map3DView: Map3DView? = null
   private var googleMap3D: GoogleMap3D? = null
   private val traveledPolylines = mutableListOf<Polyline>()
+  private val recentChunkPolylines = mutableListOf<Polyline>()
+  private val pendingRemovalPolylines = mutableListOf<Polyline>()
+  private val recentChunkPath = ArrayList<LatLngAltitude>()
+  private var hasTrackAltitude: Boolean = false
+  private var renderedCenterAltitude: Double = 0.0
   private var drawnUpToDistanceMeters: Double = 0.0
   private var drawnUpToSegmentIndex: Int = 0
   private var lastDrawnLatLng: LatLngAltitude? = null
   private var startMarker: Marker? = null
   private var summitMarker: Marker? = null
   private var finishMarker: Marker? = null
-  private var beaconMarker: Marker? = null
   private var summitSourceIndex: Int = -1
 
   private var isLifecycleRegistered = false
@@ -112,26 +117,66 @@ class GoogleMap3DContainer(
   private var lastPolylineDistanceMeters: Double = -1.0
   private var lastProgressEmitNanos: Long = 0L
 
+  // Initial regional-to-start eased dive state
+  private var isInitialGliding: Boolean = false
+  private var glideStartTimeNanos: Long = 0L
+  private var glideTargetPoint: TrackPoint? = null
+  private var glideHeadingDegrees: Double = 0.0
+  private var glideStartRange: Double = INITIAL_OVERVIEW_RANGE_METERS
+  private var glideEndRange: Double = DEFAULT_CAMERA_RANGE
+  private var glideEndTilt: Double = DEFAULT_CAMERA_TILT
+
   private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
     onAnimationFrame(frameTimeNanos)
   }
 
+  private val initialGlideCallback = Choreographer.FrameCallback { frameTimeNanos ->
+    onInitialGlideFrame(frameTimeNanos)
+  }
+
   init {
-    // Enforce Google Maps 3D single-instance rule before creating a new Map3DView.
+    // Enforce Google Maps 3D single-instance rule before attaching the shared Map3DView.
     releaseExistingActiveInstance(except = this)
     activeInstance = WeakReference(this)
 
-    val view = Map3DView(context, Map3DMode.HYBRID)
-    view.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-    addView(view)
-    map3DView = view
+    val hostContext = appContext.currentActivity ?: context
+    val existingSharedView = sharedMap3DView
+    val canReuseSharedView = existingSharedView != null && isReusableSharedView(existingSharedView, hostContext)
+    if (existingSharedView != null && !canReuseSharedView) {
+      disposeSharedMapView()
+    }
 
-    try {
-      view.onCreate(null)
-      view.getMap3DViewAsync(this)
-    } catch (e: Exception) {
-      Log.e(TAG, "Failed to initialize Map3DView", e)
-      emitMapError(e.message ?: "Failed to initialize Map3DView")
+    val reusableView = if (canReuseSharedView) sharedMap3DView else null
+    val existingSharedMap = if (canReuseSharedView) sharedGoogleMap3D else null
+    if (reusableView != null) {
+      (reusableView.parent as? ViewGroup)?.removeView(reusableView)
+      reusableView.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+      addView(reusableView)
+      map3DView = reusableView
+      if (existingSharedMap != null) {
+        onMap3DViewReady(existingSharedMap)
+      } else {
+        try {
+          reusableView.getMap3DViewAsync(this)
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to bind reused Map3DView", e)
+          emitMapError(e.message ?: "Failed to bind Map3DView")
+        }
+      }
+    } else {
+      val view = Map3DView(hostContext, Map3DMode.HYBRID)
+      view.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+      addView(view)
+      map3DView = view
+      sharedMap3DView = view
+
+      try {
+        view.onCreate(null)
+        view.getMap3DViewAsync(this)
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to initialize Map3DView", e)
+        emitMapError(e.message ?: "Failed to initialize Map3DView")
+      }
     }
 
     reactContext?.let { rc ->
@@ -145,10 +190,15 @@ class GoogleMap3DContainer(
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-    if (ev.actionMasked == MotionEvent.ACTION_DOWN && isAnimating && desiredPlaying) {
-      desiredPlaying = false
-      pauseAnimationInternal()
-      onUserInteraction(emptyMap())
+    if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+      if (isInitialGliding) {
+        stopInitialGlide()
+      }
+      if (isAnimating && desiredPlaying) {
+        desiredPlaying = false
+        pauseAnimationInternal()
+        onUserInteraction(emptyMap())
+      }
     }
     return super.dispatchTouchEvent(ev)
   }
@@ -179,7 +229,7 @@ class GoogleMap3DContainer(
 
   override fun onHostDestroy() {
     mainHandler.post {
-      destroyMapInstance()
+      destroyMapInstance(destroySharedView = true)
     }
   }
 
@@ -216,10 +266,11 @@ class GoogleMap3DContainer(
     }
   }
 
-  fun destroyMapInstance() {
+  fun destroyMapInstance(destroySharedView: Boolean = false) {
     if (isDestroyed) return
     isDestroyed = true
     stopFrameLoop()
+    mainHandler.removeCallbacksAndMessages(null)
 
     if (isLifecycleRegistered) {
       reactContext?.removeLifecycleEventListener(this)
@@ -249,9 +300,15 @@ class GoogleMap3DContainer(
           view.onStop()
           isStarted = false
         }
-        view.onDestroy()
+        if (destroySharedView) {
+          view.onDestroy()
+          if (sharedMap3DView === view) {
+            sharedMap3DView = null
+            sharedGoogleMap3D = null
+          }
+        }
       } catch (e: Exception) {
-        Log.w(TAG, "Error destroying Map3DView", e)
+        Log.w(TAG, "Error detaching/destroying Map3DView", e)
       }
       removeView(view)
     }
@@ -268,6 +325,7 @@ class GoogleMap3DContainer(
   override fun onMap3DViewReady(googleMap3D: GoogleMap3D) {
     mainHandler.post {
       if (isDestroyed) return@post
+      sharedGoogleMap3D = googleMap3D
       this.googleMap3D = googleMap3D
       googleMap3D.setMapMode(currentMapMode)
 
@@ -316,12 +374,7 @@ class GoogleMap3DContainer(
     val parsed = parseColorOrDefault(colorHex, DEFAULT_STROKE_COLOR)
     if (parsed == strokeColorInt) return
     strokeColorInt = parsed
-    try {
-      beaconMarker?.setStylePinConfiguration(buildBeaconPinConfig())
-    } catch (e: Exception) {
-      Log.w(TAG, "Error updating beacon color", e)
-    }
-    if (traveledPolylines.isNotEmpty()) {
+    if (traveledPolylines.isNotEmpty() || recentChunkPolylines.isNotEmpty()) {
       rebuildTraveledPolylineAtDistance(currentDistanceMeters)
     }
   }
@@ -330,7 +383,7 @@ class GoogleMap3DContainer(
     val nextWidth = (width ?: DEFAULT_STROKE_WIDTH).coerceIn(1.0, 64.0)
     if (nextWidth == strokeWidthPx) return
     strokeWidthPx = nextWidth
-    if (traveledPolylines.isNotEmpty()) {
+    if (traveledPolylines.isNotEmpty() || recentChunkPolylines.isNotEmpty()) {
       rebuildTraveledPolylineAtDistance(currentDistanceMeters)
     }
   }
@@ -461,9 +514,8 @@ class GoogleMap3DContainer(
       return
     }
 
-    fullTrackLatLng = points.map {
-      LatLngAltitude(it.latitude, it.longitude, POLYLINE_MESH_OFFSET_METERS)
-    }
+    hasTrackAltitude = detectUsableAltitude(points)
+    fullTrackLatLng = points.map { polylineVertex(it) }
     trackDistances = computeCumulativeDistances(points)
     totalTrackDistance = trackDistances.lastOrNull() ?: 0.0
     summitSourceIndex = findSummitSourceIndex(points)
@@ -489,7 +541,7 @@ class GoogleMap3DContainer(
   }
 
   private fun clearTraveledPolylines() {
-    for (polyline in traveledPolylines) {
+    for (polyline in traveledPolylines + recentChunkPolylines + pendingRemovalPolylines) {
       try {
         polyline.remove()
       } catch (e: Exception) {
@@ -497,23 +549,81 @@ class GoogleMap3DContainer(
       }
     }
     traveledPolylines.clear()
+    recentChunkPolylines.clear()
+    pendingRemovalPolylines.clear()
+    recentChunkPath.clear()
     drawnUpToDistanceMeters = 0.0
     drawnUpToSegmentIndex = 0
     lastDrawnLatLng = null
     lastPolylineDistanceMeters = -1.0
   }
 
+  /**
+   * Clamps polylines directly to the 3D ground surface so they never float above terrain
+   * (especially in close-up Chase mode) and disables occluded-segment rendering so no
+   * desaturated grey ghost line appears through terrain.
+   */
+  private fun polylineVertex(point: TrackPoint): LatLngAltitude {
+    return LatLngAltitude(point.latitude, point.longitude, 0.0)
+  }
+
+  private fun detectUsableAltitude(points: List<TrackPoint>): Boolean {
+    if (points.size < 2) return false
+    var nonZero = 0
+    var minAlt = Double.POSITIVE_INFINITY
+    var maxAlt = Double.NEGATIVE_INFINITY
+    for (p in points) {
+      if (p.altitude.isFinite() && p.altitude != 0.0) {
+        nonZero++
+        minAlt = min(minAlt, p.altitude)
+        maxAlt = max(maxAlt, p.altitude)
+      }
+    }
+    return nonZero >= points.size * 0.9 && maxAlt - minAlt < MAX_PLAUSIBLE_ALTITUDE_SPAN_METERS
+  }
+
   private fun buildPolylineOptions(path: List<LatLngAltitude>): PolylineOptions {
     return PolylineOptions().apply {
       setPath(path)
-      setAltitudeMode(AltitudeMode.RELATIVE_TO_MESH)
+      setAltitudeMode(AltitudeMode.CLAMP_TO_GROUND)
       setStrokeColor(strokeColorInt)
       setStrokeWidth(strokeWidthPx)
       setOuterColor(Color.WHITE)
       setOuterWidth(DEFAULT_OUTER_WIDTH_RATIO)
-      setDrawsOccludedSegments(true)
+      setDrawsOccludedSegments(false)
       setZIndex(POLYLINE_Z_INDEX)
     }
+  }
+
+  /** Merges the small recent chunks into one polyline so the native object count stays bounded. */
+  private fun consolidateRecentChunksIfNeeded(map: GoogleMap3D) {
+    if (recentChunkPolylines.size < CHUNKS_PER_CONSOLIDATION) return
+    val merged = sanitizePolylinePath(recentChunkPath)
+    if (merged.size < 2) return
+    val consolidated = try {
+      map.addPolyline(buildPolylineOptions(merged))
+    } catch (e: Exception) {
+      Log.w(TAG, "Error adding consolidated polyline", e)
+      null
+    } ?: return
+    traveledPolylines.add(consolidated)
+    val obsoleteChunks = ArrayList(recentChunkPolylines)
+    pendingRemovalPolylines.addAll(obsoleteChunks)
+    recentChunkPolylines.clear()
+    val tail = recentChunkPath.last()
+    recentChunkPath.clear()
+    recentChunkPath.add(tail)
+    // Defer removal briefly so Maps3DDynamite renders the consolidated polyline first.
+    mainHandler.postDelayed({
+      for (chunk in obsoleteChunks) {
+        pendingRemovalPolylines.remove(chunk)
+        try {
+          chunk.remove()
+        } catch (e: Exception) {
+          Log.w(TAG, "Error removing consolidated chunk", e)
+        }
+      }
+    }, CHUNK_REMOVAL_DELAY_MS)
   }
 
   private fun sanitizePolylinePath(rawPath: List<LatLngAltitude>): List<LatLngAltitude> {
@@ -555,7 +665,7 @@ class GoogleMap3DContainer(
     val tip = if (reachedEnd) {
       fullTrackLatLng.last()
     } else {
-      LatLngAltitude(sampled.point.latitude, sampled.point.longitude, POLYLINE_MESH_OFFSET_METERS)
+      polylineVertex(sampled.point)
     }
     rawPath.add(tip)
     val sanitizedPath = sanitizePolylinePath(rawPath)
@@ -564,6 +674,7 @@ class GoogleMap3DContainer(
     }
 
     map.addPolyline(buildPolylineOptions(sanitizedPath))?.let { traveledPolylines.add(it) }
+    recentChunkPath.add(sanitizedPath.last())
     drawnUpToDistanceMeters = distanceMeters
     drawnUpToSegmentIndex = sampled.segmentIndex
     lastDrawnLatLng = sanitizedPath.last()
@@ -602,17 +713,30 @@ class GoogleMap3DContainer(
     val tip = if (reachedEnd) {
       fullTrackLatLng.last()
     } else {
-      LatLngAltitude(sampled.point.latitude, sampled.point.longitude, POLYLINE_MESH_OFFSET_METERS)
+      polylineVertex(sampled.point)
     }
     rawChunk.add(tip)
 
     val sanitizedChunk = sanitizePolylinePath(rawChunk)
     if (sanitizedChunk.size >= 2) {
-      map.addPolyline(buildPolylineOptions(sanitizedChunk))?.let { traveledPolylines.add(it) }
-      drawnUpToDistanceMeters = distanceMeters
-      drawnUpToSegmentIndex = sampled.segmentIndex
-      lastDrawnLatLng = sanitizedChunk.last()
-      lastPolylineDistanceMeters = distanceMeters
+      val added = try {
+        map.addPolyline(buildPolylineOptions(sanitizedChunk))
+      } catch (e: Exception) {
+        Log.w(TAG, "Error appending polyline chunk", e)
+        null
+      }
+      if (added != null) {
+        recentChunkPolylines.add(added)
+        if (recentChunkPath.isEmpty()) {
+          recentChunkPath.add(sanitizedChunk.first())
+        }
+        recentChunkPath.addAll(sanitizedChunk.subList(1, sanitizedChunk.size))
+        drawnUpToDistanceMeters = distanceMeters
+        drawnUpToSegmentIndex = sampled.segmentIndex
+        lastDrawnLatLng = sanitizedChunk.last()
+        lastPolylineDistanceMeters = distanceMeters
+        consolidateRecentChunksIfNeeded(map)
+      }
     }
   }
 
@@ -623,25 +747,95 @@ class GoogleMap3DContainer(
   private fun snapCameraToCurrentDistance() {
     val map = googleMap3D ?: return
     if (currentTrack.size < 2) return
+    stopInitialGlide()
     val sampled = sampleTrackAtDistance(currentDistanceMeters)
     val heading = computeTargetHeading(currentDistanceMeters, sampled.point)
     smoothedHeadingDegrees = heading
     hasSmoothedHeading = true
-    updateBeaconMarker(sampled.point)
-    map.setCamera(buildCamera(sampled.point, heading, renderedTilt, renderedRange))
+    renderedCenterAltitude = sampled.point.altitude
+    try {
+      map.setCamera(buildCamera(sampled.point, heading, renderedTilt, renderedRange))
+    } catch (e: Exception) {
+      Log.w(TAG, "Error snapping 3D camera", e)
+    }
   }
 
   private fun flyCameraToInitialDistance() {
     val map = googleMap3D ?: return
     if (currentTrack.size < 2) return
+    stopInitialGlide()
     val sampled = sampleTrackAtDistance(currentDistanceMeters)
     val heading = computeTargetHeading(currentDistanceMeters, sampled.point)
     smoothedHeadingDegrees = heading
     hasSmoothedHeading = true
-    updateBeaconMarker(sampled.point)
-    map.flyCameraTo(
-      FlyToOptions(buildCamera(sampled.point, heading, renderedTilt, renderedRange), INITIAL_FLY_TO_DURATION_MS)
-    )
+    renderedCenterAltitude = sampled.point.altitude
+    glideTargetPoint = sampled.point
+    glideHeadingDegrees = heading
+    glideStartRange = INITIAL_OVERVIEW_RANGE_METERS
+    glideEndRange = renderedRange
+    glideEndTilt = renderedTilt
+    glideStartTimeNanos = 0L
+    isInitialGliding = true
+    try {
+      map.setCamera(
+        buildCamera(
+          point = sampled.point,
+          headingDegrees = heading,
+          tiltDegrees = INITIAL_OVERVIEW_TILT_DEGREES,
+          rangeMeters = glideStartRange
+        )
+      )
+    } catch (e: Exception) {
+      Log.w(TAG, "Error setting initial overview camera", e)
+    }
+    Choreographer.getInstance().removeFrameCallback(initialGlideCallback)
+    Choreographer.getInstance().postFrameCallback(initialGlideCallback)
+  }
+
+  private fun stopInitialGlide() {
+    isInitialGliding = false
+    glideStartTimeNanos = 0L
+    glideTargetPoint = null
+    Choreographer.getInstance().removeFrameCallback(initialGlideCallback)
+  }
+
+  private fun onInitialGlideFrame(frameTimeNanos: Long) {
+    if (isDestroyed || !isInitialGliding) return
+    val map = googleMap3D ?: return
+    val target = glideTargetPoint ?: return
+    if (glideStartTimeNanos == 0L) {
+      glideStartTimeNanos = frameTimeNanos
+    }
+    val elapsedMs = (frameTimeNanos - glideStartTimeNanos) / 1_000_000.0
+    val t = (elapsedMs / INITIAL_FLY_TO_DURATION_MS.toDouble()).coerceIn(0.0, 1.0)
+    // Quadratic ease-in-out keeps the full-Earth view visible at the start and decelerates
+    // smoothly into the starting point without rushing the final approach.
+    val eased = if (t < 0.5) {
+      2.0 * t * t
+    } else {
+      val k = -2.0 * t + 2.0
+      1.0 - (k * k) / 2.0
+    }
+    val logStart = ln(glideStartRange)
+    val logEnd = ln(glideEndRange)
+    val currentRange = exp(logStart + (logEnd - logStart) * eased)
+    // Stay straight down (0 deg) during orbital descent so the Earth never leaves the screen,
+    // then smoothly pitch into the valley angle during the final 35% of the approach.
+    val tiltRaw = ((t - INITIAL_TILT_START_FRACTION) / (1.0 - INITIAL_TILT_START_FRACTION)).coerceIn(0.0, 1.0)
+    val tiltEased = tiltRaw * tiltRaw * (3.0 - 2.0 * tiltRaw)
+    val currentTilt = INITIAL_OVERVIEW_TILT_DEGREES + (glideEndTilt - INITIAL_OVERVIEW_TILT_DEGREES) * tiltEased
+
+    try {
+      map.setCamera(buildCamera(target, glideHeadingDegrees, currentTilt, currentRange))
+    } catch (e: Exception) {
+      Log.w(TAG, "Error updating initial glide frame", e)
+    }
+
+    if (t >= 1.0) {
+      stopInitialGlide()
+      return
+    }
+    Choreographer.getInstance().postFrameCallback(initialGlideCallback)
   }
 
   private fun startFinishOrbit() {
@@ -653,13 +847,14 @@ class GoogleMap3DContainer(
     } else {
       computeTargetHeading(totalTrackDistance, finishPoint)
     }
+    renderedCenterAltitude = finishPoint.altitude
     val orbitCamera = Camera(
-      LatLngAltitude(finishPoint.latitude, finishPoint.longitude, CAMERA_GROUND_OFFSET_METERS),
+      cameraCenter(finishPoint),
       normalizeBearing(approachHeading),
       FINISH_ORBIT_TILT_DEGREES,
       0.0,
       max(cameraRange, FINISH_ORBIT_MIN_RANGE_METERS),
-      AltitudeMode.RELATIVE_TO_GROUND
+      cameraAltitudeMode()
     )
     try {
       map.flyCameraAround(
@@ -675,53 +870,12 @@ class GoogleMap3DContainer(
       startMarker?.remove()
       summitMarker?.remove()
       finishMarker?.remove()
-      beaconMarker?.remove()
     } catch (e: Exception) {
       Log.w(TAG, "Error removing milestone markers", e)
     }
     startMarker = null
     summitMarker = null
     finishMarker = null
-    beaconMarker = null
-  }
-
-  private fun buildBeaconPinConfig(): PinConfiguration {
-    return PinConfiguration().apply {
-      setBackgroundColor(strokeColorInt)
-      setBorderColor(Color.WHITE)
-      setScale(BEACON_PIN_SCALE)
-    }
-  }
-
-  private fun updateBeaconMarker(point: TrackPoint) {
-    val map = googleMap3D ?: return
-    if (isDestroyed) return
-    val pos = LatLngAltitude(point.latitude, point.longitude, BEACON_MESH_OFFSET_METERS)
-    val existing = beaconMarker
-    if (existing != null) {
-      try {
-        existing.setPosition(pos)
-      } catch (e: Exception) {
-        Log.w(TAG, "Error updating beacon position", e)
-      }
-      return
-    }
-    beaconMarker = try {
-      val options = MarkerOptions().apply {
-        setPosition(pos)
-        setAltitudeMode(AltitudeMode.RELATIVE_TO_MESH)
-        setExtruded(true)
-        setDrawnWhenOccluded(true)
-        setSizePreserved(true)
-        setCollisionBehavior(CollisionBehavior.REQUIRED)
-        setZIndex(BEACON_Z_INDEX)
-        setStyle(buildBeaconPinConfig())
-      }
-      map.addMarker(options)
-    } catch (e: Exception) {
-      Log.w(TAG, "Failed to add 3D position beacon", e)
-      null
-    }
   }
 
   private fun syncMilestoneMarkers(endSourceIndex: Int) {
@@ -816,6 +970,7 @@ class GoogleMap3DContainer(
 
   private fun resumeFlyoverFromCurrentDistance() {
     if (isDestroyed || googleMap3D == null || currentTrack.size < 2) return
+    stopInitialGlide()
     if (currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS) {
       isCompleted = true
       stopFrameLoop()
@@ -838,6 +993,7 @@ class GoogleMap3DContainer(
   }
 
   private fun stopFrameLoop() {
+    stopInitialGlide()
     isAnimating = false
     lastFrameTimeNanos = 0L
     Choreographer.getInstance().removeFrameCallback(frameCallback)
@@ -889,9 +1045,15 @@ class GoogleMap3DContainer(
       val paramAlpha = 1.0 - exp(-dtSeconds / CAMERA_PARAM_SMOOTHING_TAU_SEC)
       renderedTilt += (targetTilt - renderedTilt) * paramAlpha
       renderedRange += (targetRange - renderedRange) * paramAlpha
+      val altitudeAlpha = 1.0 - exp(-dtSeconds / CAMERA_ALTITUDE_SMOOTHING_TAU_SEC)
+      renderedCenterAltitude += (sampled.point.altitude - renderedCenterAltitude) * altitudeAlpha
     }
 
-    map.setCamera(buildCamera(sampled.point, smoothedHeadingDegrees, renderedTilt, renderedRange))
+    try {
+      map.setCamera(buildCamera(sampled.point, smoothedHeadingDegrees, renderedTilt, renderedRange))
+    } catch (e: Exception) {
+      Log.w(TAG, "Error updating 3D camera frame", e)
+    }
 
     val reachedEnd = currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS
     val polylineDue = reachedEnd ||
@@ -907,7 +1069,6 @@ class GoogleMap3DContainer(
       lastProgressEmitNanos == 0L ||
       frameTimeNanos - lastProgressEmitNanos >= PROGRESS_EMIT_INTERVAL_NANOS
     ) {
-      updateBeaconMarker(sampled.point)
       emitProgress(progressForDistance(currentDistanceMeters))
       lastProgressEmitNanos = frameTimeNanos
     }
@@ -1019,6 +1180,18 @@ class GoogleMap3DContainer(
     }
   }
 
+  private fun cameraAltitudeMode(): Int =
+    if (hasTrackAltitude) AltitudeMode.ABSOLUTE else AltitudeMode.RELATIVE_TO_GROUND
+
+  private fun cameraCenter(point: TrackPoint): LatLngAltitude {
+    val altitude = if (hasTrackAltitude) {
+      renderedCenterAltitude + CAMERA_ABSOLUTE_OFFSET_METERS
+    } else {
+      CAMERA_GROUND_OFFSET_METERS
+    }
+    return LatLngAltitude(point.latitude, point.longitude, altitude)
+  }
+
   private fun buildCamera(
     point: TrackPoint,
     headingDegrees: Double,
@@ -1026,12 +1199,12 @@ class GoogleMap3DContainer(
     rangeMeters: Double
   ): Camera {
     return Camera(
-      LatLngAltitude(point.latitude, point.longitude, CAMERA_GROUND_OFFSET_METERS),
+      cameraCenter(point),
       normalizeBearing(headingDegrees),
       tiltDegrees,
       0.0,
       rangeMeters,
-      AltitudeMode.RELATIVE_TO_GROUND
+      cameraAltitudeMode()
     )
   }
 
@@ -1047,7 +1220,11 @@ class GoogleMap3DContainer(
     private val DEFAULT_STROKE_COLOR: Int = Color.parseColor("#FC4C02")
     private const val DEFAULT_STROKE_WIDTH = 9.0
     private const val DEFAULT_OUTER_WIDTH_RATIO = 0.25
-    private const val POLYLINE_MESH_OFFSET_METERS = 2.0
+    private const val MAX_PLAUSIBLE_ALTITUDE_SPAN_METERS = 6_000.0
+    private const val CHUNKS_PER_CONSOLIDATION = 60
+    private const val CHUNK_REMOVAL_DELAY_MS = 100L
+    private const val CAMERA_ABSOLUTE_OFFSET_METERS = 10.0
+    private const val CAMERA_ALTITUDE_SMOOTHING_TAU_SEC = 1.0
     private const val MIN_POLYLINE_VERTEX_SPACING_METERS = 1.0
     private const val POLYLINE_Z_INDEX = 10
     private const val DEFAULT_SPEED_MULTIPLIER = 1.0
@@ -1073,14 +1250,11 @@ class GoogleMap3DContainer(
     private const val DESCENT_GRADE_SPAN = 0.06
     private const val DESCENT_RANGE_TUCK_FRACTION = 0.16
     private const val DESCENT_TILT_OFFSET_DEGREES = 4.0
-    private const val BEACON_MESH_OFFSET_METERS = 6.0
-    private const val BEACON_PIN_SCALE = 0.85f
-    private const val BEACON_Z_INDEX = 20
     private const val LOOK_AHEAD_RANGE_FACTOR = 0.35
     private const val MIN_LOOK_AHEAD_METERS = 120.0
     private const val MAX_LOOK_AHEAD_METERS = 600.0
-    private const val POLYLINE_UPDATE_INTERVAL_NANOS = 200_000_000L // ~5 Hz
-    private const val MIN_POLYLINE_STEP_METERS = 15.0
+    private const val POLYLINE_UPDATE_INTERVAL_NANOS = 250_000_000L // ~4 Hz
+    private const val MIN_POLYLINE_STEP_METERS = 20.0
     private const val MIN_VISIBLE_POLYLINE_METERS = 1.0
     private const val COMPLETION_EPSILON_METERS = 0.05
     private const val PROGRESS_EMIT_INTERVAL_NANOS = 66_000_000L // ~15 Hz
@@ -1088,7 +1262,10 @@ class GoogleMap3DContainer(
     private const val BASE_FLYOVER_SPEED_MPS = 90.0
     private const val MIN_BASE_SPEED_MPS = 20.0
     private const val MAX_BASE_SPEED_MPS = 400.0
-    private const val INITIAL_FLY_TO_DURATION_MS = 6_000L
+    private const val INITIAL_FLY_TO_DURATION_MS = 12_000L
+    private const val INITIAL_OVERVIEW_RANGE_METERS = 12_000_000.0
+    private const val INITIAL_OVERVIEW_TILT_DEGREES = 0.0
+    private const val INITIAL_TILT_START_FRACTION = 0.65
     private const val FINISH_ORBIT_DURATION_MS = 10_000L
     private const val FINISH_ORBIT_ROUNDS = 1.0
     private const val FINISH_ORBIT_TILT_DEGREES = 55.0
@@ -1100,11 +1277,39 @@ class GoogleMap3DContainer(
     private const val MIN_SUMMIT_SEPARATION_METERS = 100.0
 
     private var activeInstance: WeakReference<GoogleMap3DContainer>? = null
+    private var sharedMap3DView: Map3DView? = null
+    private var sharedGoogleMap3D: GoogleMap3D? = null
+
+    private fun isReusableSharedView(view: Map3DView, currentHostContext: Context): Boolean {
+      val viewActivity = view.context as? Activity
+      val currentActivity = currentHostContext as? Activity
+      if (viewActivity != null && (viewActivity.isDestroyed || viewActivity.isFinishing)) {
+        return false
+      }
+      if (viewActivity != null && currentActivity != null && viewActivity !== currentActivity) {
+        return false
+      }
+      return true
+    }
+
+    private fun disposeSharedMapView() {
+      val view = sharedMap3DView
+      sharedMap3DView = null
+      sharedGoogleMap3D = null
+      if (view != null) {
+        try {
+          (view.parent as? ViewGroup)?.removeView(view)
+          view.onDestroy()
+        } catch (e: Exception) {
+          Log.w(TAG, "Error disposing stale shared Map3DView", e)
+        }
+      }
+    }
 
     private fun releaseExistingActiveInstance(except: GoogleMap3DContainer) {
       val existing = activeInstance?.get()
       if (existing != null && existing !== except) {
-        existing.destroyMapInstance()
+        existing.destroyMapInstance(destroySharedView = false)
       }
     }
 

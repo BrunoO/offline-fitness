@@ -27,7 +27,8 @@ export interface GoogleMap3DFlyoverProps {
   mapMode?: Map3DModeType;
   /**
    * Optional Douglas-Peucker simplification tolerance in meters before sending
-   * coordinates over the native bridge. Defaults to 8m. Pass 0 to disable.
+   * coordinates over the native bridge. Defaults to 1.5m (matching 2.5D fidelity).
+   * Pass 0 to disable.
    */
   smoothingToleranceMeters?: number;
   onMapReady?: () => void;
@@ -43,7 +44,7 @@ const DEFAULT_STROKE_WIDTH = 9;
 const DEFAULT_SPEED_MULTIPLIER = 1.0;
 const DEFAULT_CAMERA_TILT = 65.0;
 const DEFAULT_CAMERA_RANGE = 800.0;
-const DEFAULT_SMOOTHING_TOLERANCE_METERS = 8;
+const DEFAULT_SMOOTHING_TOLERANCE_METERS = 1.5;
 
 const createStyles = (theme: ReturnType<typeof useTheme>) =>
   StyleSheet.create({
