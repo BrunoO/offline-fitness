@@ -130,6 +130,8 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Nov 29 regression review follow-up**: fixed the Android GPS module’s phase serialization build errors; surfaced fallback-provider startup failures and cleaned up failed starts/resumes; restored low-resource behavior from the active session metadata; and made Android 12+ precise-location verification fail closed. Added permission and low-resource regression tests, cleared the repository-wide ESLint errors and warnings, and decomposed lint-heavy helpers without changing their contracts.
+
 - **Android SDK 58 release startup crash fix**: minified release builds crashed before React Native loaded because `react-native-maps` pulls in WorkManager `2.9.1` / Room `2.5.0`, whose Room keep rule does not preserve the no-arg `WorkDatabase_Impl` constructor under R8 full mode. Added the upstream keep rules for `RoomDatabase` and `WorkManager.InputMerger` subclasses via `expo-build-properties` `android.extraProguardRules`, so they survive prebuild and R8 retains the reflectively-created constructors.
 
 - **SDK 58 follow-up cleanup**: refreshed current-state documentation and review tooling after the SDK 58 upgrade: `AGENTS.md` and `README.md` now describe the Expo SDK 58 / React Native 0.88 / React 19.3 stack and SDK 58 Node requirements, `scripts/call_jules.sh` no longer tells reviewers the project is on SDK 57, and the stale SDK qualifier was removed from the React Compiler cleanup note. Added `@parcel/watcher` to the install-script decision table with its actual `install: node scripts/build-from-source.js` script and removed the obsolete `unrs-resolver` entry from both `AGENTS.md` and `package.json` `allowScripts`.

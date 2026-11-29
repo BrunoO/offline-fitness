@@ -23,7 +23,7 @@ jest.mock('@/features/activities/services/fetchAndStoreStreams', () => ({
 
 const mockMiniMapProps: { overlayStream?: ActivityStream; overlayColor?: string } = {};
 jest.mock('@/features/maps/components/MiniMapComponent', () => {
-  const { View } = require('react-native');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return function MockMiniMap(props: { overlayStream?: ActivityStream; overlayColor?: string }) {
     mockMiniMapProps.overlayStream = props.overlayStream;
     mockMiniMapProps.overlayColor = props.overlayColor;

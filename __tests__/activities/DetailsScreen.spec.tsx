@@ -1,8 +1,9 @@
 import React from 'react';
-import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
+import { render, fireEvent, act } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 import { DetailsScreen } from '@/features/activities/screens/DetailsScreen';
+import type { Activity, DetailsScreenProps } from '@/shared';
 import { makeTestActivity } from '../helpers/testActivities';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -22,14 +23,26 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 
 jest.mock('@shopify/flash-list', () => {
-  const React = require('react');
-  const { View } = require('react-native');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  interface MockFlashListProps<Item> {
+    data: Item[];
+    renderItem: (info: { item: Item; index: number }) => React.ReactNode;
+    keyExtractor?: (item: Item, index: number) => string;
+    ListEmptyComponent?: React.ReactNode;
+  }
   return {
-    FlashList: ({ data, renderItem, keyExtractor, ListEmptyComponent }: any) => (
+    FlashList: <Item,>({
+      data,
+      renderItem,
+      keyExtractor,
+      ListEmptyComponent
+    }: MockFlashListProps<Item>) => (
       <View testID="mock-flash-list">
         {data.length === 0 && ListEmptyComponent ? ListEmptyComponent : null}
-        {data.map((item: any, index: number) => (
-          <View key={keyExtractor ? keyExtractor(item) : index}>{renderItem({ item, index })}</View>
+        {data.map((item, index) => (
+          <View key={keyExtractor ? keyExtractor(item, index) : index}>
+            {renderItem({ item, index })}
+          </View>
         ))}
       </View>
     )
@@ -97,18 +110,15 @@ jest.mock('@/features/activities/components/ActivityAnalysisView', () => ({
 
 // Pass through ActivityListItem or render a simplified testable row
 jest.mock('@/features/activities/components/ActivityListItem', () => {
-  const React = require('react');
-  const { View, Text, TouchableOpacity } = require('react-native');
+  const { View, Text, TouchableOpacity } =
+    jest.requireActual<typeof import('react-native')>('react-native');
+  interface MockActivityListItemProps {
+    activity: Activity;
+    deleteActivity: (activity: Activity) => void;
+    editActivity: (activity: Activity) => void;
+  }
   return {
-    ActivityListItem: ({
-      activity,
-      deleteActivity,
-      editActivity
-    }: {
-      activity: any;
-      deleteActivity: (a: any) => void;
-      editActivity: (a: any) => void;
-    }) => (
+    ActivityListItem: ({ activity, deleteActivity, editActivity }: MockActivityListItemProps) => (
       <View testID={`activity-row-${activity.id}`}>
         <Text>{activity.name}</Text>
         <TouchableOpacity
@@ -151,7 +161,10 @@ describe('DetailsScreen', () => {
 
   const renderScreen = async () => {
     const rendered = render(
-      <DetailsScreen navigation={mockNavigation as any} route={mockRoute as any} />
+      <DetailsScreen
+        navigation={mockNavigation as unknown as DetailsScreenProps['navigation']}
+        route={mockRoute as unknown as DetailsScreenProps['route']}
+      />
     );
     await act(async () => {
       await Promise.resolve();
@@ -309,7 +322,10 @@ describe('DetailsScreen', () => {
       };
 
       const rendered = render(
-        <DetailsScreen navigation={mockNavigation as any} route={filteredRoute as any} />
+        <DetailsScreen
+          navigation={mockNavigation as unknown as DetailsScreenProps['navigation']}
+          route={filteredRoute as unknown as DetailsScreenProps['route']}
+        />
       );
       await act(async () => {
         await Promise.resolve();
@@ -372,7 +388,10 @@ describe('DetailsScreen', () => {
       };
 
       const rendered = render(
-        <DetailsScreen navigation={mockNavigation as any} route={mergedRoute as any} />
+        <DetailsScreen
+          navigation={mockNavigation as unknown as DetailsScreenProps['navigation']}
+          route={mergedRoute as unknown as DetailsScreenProps['route']}
+        />
       );
       await act(async () => {
         await Promise.resolve();
@@ -393,7 +412,10 @@ describe('DetailsScreen', () => {
       };
 
       const rendered = render(
-        <DetailsScreen navigation={mockNavigation as any} route={emptyMonthRoute as any} />
+        <DetailsScreen
+          navigation={mockNavigation as unknown as DetailsScreenProps['navigation']}
+          route={emptyMonthRoute as unknown as DetailsScreenProps['route']}
+        />
       );
       await act(async () => {
         await Promise.resolve();

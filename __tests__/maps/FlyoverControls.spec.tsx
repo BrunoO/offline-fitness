@@ -1,13 +1,13 @@
 import FlyoverControls from '@/features/maps/components/FlyoverControls';
 import { ThemeProvider } from '@/theme/ThemeProvider';
+import type Slider from '@react-native-community/slider';
 import { fireEvent, render } from '@testing-library/react-native';
 import React from 'react';
 
 jest.mock('@react-native-community/slider', () => {
-  const React = require('react');
-  const { View } = require('react-native');
-  return function MockSlider(props: any) {
-    return <View testID="mock-slider" {...props} />;
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return function MockSlider(props: React.ComponentProps<typeof Slider>) {
+    return <View testID="mock-slider" style={props.style} />;
   };
 });
 

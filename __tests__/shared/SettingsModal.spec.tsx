@@ -47,8 +47,7 @@ const mockRemoveAllActivities = jest.fn().mockResolvedValue(undefined);
 const mockGetAllActivitiesKeys = jest.fn().mockResolvedValue([]);
 
 jest.mock('@/shared', () => {
-  const React = require('react');
-  const { View } = require('react-native');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     SheetFooter: ({ buttons }: { buttons: { label: string; onPress: () => void }[] }) => (
       <View testID="sheet-footer">

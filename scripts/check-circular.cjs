@@ -58,6 +58,30 @@ function resolveImportPath(currentFilePath, importSpecifier) {
   return null;
 }
 
+function extractModuleSpecifier(line) {
+  let specifierStart = -1;
+  if (line.startsWith('import(') || line.startsWith('import (')) {
+    specifierStart = line.indexOf('(') + 1;
+  } else if (line.startsWith("import '") || line.startsWith('import "')) {
+    specifierStart = 'import '.length;
+  } else if (line.startsWith('import ') || line.startsWith('export ')) {
+    const fromIndex = line.indexOf(' from ');
+    if (fromIndex >= 0) {
+      specifierStart = fromIndex + ' from '.length;
+    }
+  }
+
+  while (line[specifierStart] === ' ' || line[specifierStart] === '\t') {
+    specifierStart += 1;
+  }
+  const quote = line[specifierStart];
+  if (quote !== "'" && quote !== '"') {
+    return null;
+  }
+  const specifierEnd = line.indexOf(quote, specifierStart + 1);
+  return specifierEnd < 0 ? null : line.slice(specifierStart + 1, specifierEnd);
+}
+
 function extractImports(filePath) {
   const content = fs.readFileSync(filePath, 'utf8');
   const imports = new Set();
@@ -70,12 +94,8 @@ function extractImports(filePath) {
     if (trimmed.startsWith('//') || trimmed.startsWith('/*')) continue;
     if (trimmed.startsWith('import type') || trimmed.startsWith('export type')) continue;
 
-    const match =
-      /(?:import\s+(?:[\w*\s{},]*\sfrom\s+)?|export\s+(?:[\w*\s{},]*\sfrom\s+)|import\s*\(\s*)['"]([^'"]+)['"]/.exec(
-        trimmed
-      );
-    if (match) {
-      const specifier = match[1];
+    const specifier = extractModuleSpecifier(trimmed);
+    if (specifier !== null) {
       const resolved = resolveImportPath(filePath, specifier);
       if (resolved && resolved.startsWith(SRC_DIR)) {
         imports.add(resolved);

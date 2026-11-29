@@ -26,6 +26,19 @@ export async function saveLowResourceRecordingMode(enabled: boolean): Promise<vo
   }
 }
 
+export function allowsLiveRecordingProcessing(
+  capture: Pick<CaptureOptions, 'lowPowerMode'>
+): boolean {
+  return capture.lowPowerMode !== true;
+}
+
+export function shouldAttachHeartRateToCapture(
+  capture: Pick<CaptureOptions, 'lowPowerMode'>,
+  isHeartRateConnected: boolean
+): boolean {
+  return allowsLiveRecordingProcessing(capture) || isHeartRateConnected;
+}
+
 /**
  * Adjusts capture options for low-resource recording mode: relaxes the GPS
  * interval to at least 3 s, disables barometer/NMEA callbacks, and signals

@@ -106,20 +106,21 @@ function sleep(ms: number): Promise<void> {
  * error, so a persistent failure points at the record instead of a bare
  * "fetch failed".
  */
-async function putWithRetry(label: string, put: () => Promise<void>): Promise<void> {
-  let attempt = 0;
-  for (;;) {
-    try {
-      await put();
-      return;
-    } catch (error) {
-      attempt++;
-      if (!isRetryable(error) || attempt >= UPLOAD_ATTEMPTS) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`${label}: upload failed after ${attempt} attempt(s): ${message}`);
-      }
-      await sleep(RETRY_BASE_DELAY_MS * 2 ** (attempt - 1));
+async function putWithRetry(
+  label: string,
+  put: () => Promise<void>,
+  completedAttempts = 0
+): Promise<void> {
+  try {
+    await put();
+  } catch (error) {
+    const attempt = completedAttempts + 1;
+    if (!isRetryable(error) || attempt >= UPLOAD_ATTEMPTS) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`${label}: upload failed after ${attempt} attempt(s): ${message}`);
     }
+    await sleep(RETRY_BASE_DELAY_MS * 2 ** completedAttempts);
+    return putWithRetry(label, put, attempt);
   }
 }
 
@@ -398,6 +399,111 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
       return force ? run : run.catch(() => {});
     };
 
+    const readTrackForRow = async (
+      row: ExportedActivityRow
+    ): Promise<{
+      converted?: StreamConversionResult;
+      firstFix?: { lat: number; lon: number };
+      gpxType?: string;
+      streamBytes?: Uint8Array;
+    }> => {
+      if (row.fileName.length === 0) {
+        summary.activitiesWithoutTrack++;
+        return {};
+      }
+      if (isUnsupportedTrack(row.fileName)) {
+        summary.unsupportedTracks++;
+        return {};
+      }
+
+      const entry =
+        tracksByPath.get(normalizeEntryPath(row.fileName)) ??
+        tracksByName.get(baseNameOf(row.fileName));
+      if (!entry) {
+        summary.failedTracks++;
+        warnings.push(
+          `Activity ${row.id}: ${row.fileName} is listed in the CSV but missing from the archive`
+        );
+        return {};
+      }
+
+      try {
+        const raw = await readZipEntry(source, entry);
+        consecutiveReadFailures = 0;
+        const gpx = parseGpx(decodeUtf8(isGzip(raw) ? gunzipEntry(raw) : raw));
+        const converted = toStreamSet(gpx.points);
+        if (!converted) {
+          summary.streamsWithoutTrack++;
+        }
+        return {
+          converted: converted ?? undefined,
+          firstFix: gpx.points.length > 0 ? gpx.points[0] : undefined,
+          gpxType: gpx.type,
+          streamBytes: converted ? encodeStreamSet(converted.stream) : undefined
+        };
+      } catch (error) {
+        summary.failedTracks++;
+        const message = error instanceof Error ? error.message : String(error);
+        warnings.push(`Activity ${row.id}: ${message}`);
+        consecutiveReadFailures++;
+        if (consecutiveReadFailures >= MAX_CONSECUTIVE_READ_FAILURES) {
+          throw new Error(
+            `Stopped after ${consecutiveReadFailures} tracks failed in a row — the archive could ` +
+              `not be read. Last error: ${message}`
+          );
+        }
+        return {};
+      }
+    };
+
+    const uploadStreamIfNeeded = async (
+      id: string,
+      streamBytes: Uint8Array | undefined
+    ): Promise<void> => {
+      if (!streamBytes) return;
+      const name = recordName(id);
+      const hash = md5Hex(streamBytes);
+      if (!dryRun && streamMd5[name] === hash) {
+        summary.streamsSkipped++;
+        return;
+      }
+
+      summary.streamsUploaded++;
+      summary.uploadedStreamNames.push(name);
+      summary.bytesUploaded += streamBytes.byteLength;
+      if (dryRun) return;
+
+      await putWithRetry(`stream ${name}`, () =>
+        client.putBytes([APP_CONFIG.BACKUP_STREAMS_FOLDER, name], streamBytes)
+      );
+      streamMd5[name] = hash;
+      stateDirty = true;
+    };
+
+    const uploadActivityIfNeeded = async (
+      id: string,
+      activity: ReturnType<typeof rowToActivity>
+    ): Promise<void> => {
+      const content = JSON.stringify(activity);
+      const name = recordName(id);
+      const hash = md5Hex(content);
+      if (!dryRun && activityMd5[name] === hash) {
+        summary.activitiesSkipped++;
+        return;
+      }
+
+      summary.activitiesUploaded++;
+      summary.uploadedActivityIds.push(id);
+      summary.bytesUploaded += Buffer.byteLength(content);
+      if (dryRun) return;
+
+      await putWithRetry(`activity ${id}`, () =>
+        client.putText([APP_CONFIG.BACKUP_ACTIVITIES_FOLDER, name], content)
+      );
+      activityMd5[name] = hash;
+      stateDirty = true;
+    };
+
     let done = 0;
     let consecutiveReadFailures = 0;
     let fatalError: Error | undefined;
@@ -416,53 +522,7 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
       // track yields is captured here and applied to the record below — in
       // the same mutation order the phone importer uses, so home-zone records
       // stay byte-identical to what Phase 1–3 uploaded.
-      let converted: StreamConversionResult | undefined;
-      let firstFix: { lat: number; lon: number } | undefined;
-      let gpxType: string | undefined;
-      let streamBytes: Uint8Array | undefined;
-
-      if (row.fileName.length === 0) {
-        summary.activitiesWithoutTrack++;
-      } else if (isUnsupportedTrack(row.fileName)) {
-        summary.unsupportedTracks++;
-      } else {
-        const entry =
-          tracksByPath.get(normalizeEntryPath(row.fileName)) ??
-          tracksByName.get(baseNameOf(row.fileName));
-        if (!entry) {
-          summary.failedTracks++;
-          warnings.push(
-            `Activity ${id}: ${row.fileName} is listed in the CSV but missing from the archive`
-          );
-        } else {
-          try {
-            const raw = await readZipEntry(source, entry);
-            consecutiveReadFailures = 0;
-            const gpx = parseGpx(decodeUtf8(isGzip(raw) ? gunzipEntry(raw) : raw));
-            if (gpx.points.length > 0) {
-              firstFix = gpx.points[0];
-            }
-            gpxType = gpx.type;
-            converted = toStreamSet(gpx.points);
-            if (!converted) {
-              summary.streamsWithoutTrack++;
-            } else {
-              streamBytes = encodeStreamSet(converted.stream);
-            }
-          } catch (error) {
-            summary.failedTracks++;
-            const message = error instanceof Error ? error.message : String(error);
-            warnings.push(`Activity ${id}: ${message}`);
-            consecutiveReadFailures++;
-            if (consecutiveReadFailures >= MAX_CONSECUTIVE_READ_FAILURES) {
-              throw new Error(
-                `Stopped after ${consecutiveReadFailures} tracks failed in a row — the archive could ` +
-                  `not be read. Last error: ${message}`
-              );
-            }
-          }
-        }
-      }
+      const { converted, firstFix, gpxType, streamBytes } = await readTrackForRow(row);
 
       // Zone: the GPS start's own when the track has a fix and a lookup is
       // wired (a Porto holiday rides on Lisbon time), else `--tz` — the same
@@ -502,44 +562,8 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
         if (boundingBox) activity.bounding_box = boundingBox;
       }
 
-      if (streamBytes) {
-        const name = recordName(id);
-        const hash = md5Hex(streamBytes);
-        if (!dryRun && streamMd5[name] === hash) {
-          summary.streamsSkipped++;
-        } else {
-          summary.streamsUploaded++;
-          summary.uploadedStreamNames.push(name);
-          summary.bytesUploaded += streamBytes.byteLength;
-          if (!dryRun) {
-            // Narrowed for the closure: TS drops `let` narrowing inside one.
-            const payload: Uint8Array = streamBytes;
-            await putWithRetry(`stream ${name}`, () =>
-              client.putBytes([APP_CONFIG.BACKUP_STREAMS_FOLDER, name], payload)
-            );
-            streamMd5[name] = hash;
-            stateDirty = true;
-          }
-        }
-      }
-
-      const content = JSON.stringify(activity);
-      const name = recordName(id);
-      const hash = md5Hex(content);
-      if (!dryRun && activityMd5[name] === hash) {
-        summary.activitiesSkipped++;
-      } else {
-        summary.activitiesUploaded++;
-        summary.uploadedActivityIds.push(id);
-        summary.bytesUploaded += Buffer.byteLength(content);
-        if (!dryRun) {
-          await putWithRetry(`activity ${id}`, () =>
-            client.putText([APP_CONFIG.BACKUP_ACTIVITIES_FOLDER, name], content)
-          );
-          activityMd5[name] = hash;
-          stateDirty = true;
-        }
-      }
+      await uploadStreamIfNeeded(id, streamBytes);
+      await uploadActivityIfNeeded(id, activity);
     };
 
     // Worker pool over the shared queue. `consecutiveReadFailures` is shared
@@ -547,7 +571,7 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
     // worker fails in turn and the run aborts at most a few activities late —
     // the abort exists to stop grinding, not to count precisely.
     const worker = async (): Promise<void> => {
-      for (;;) {
+      const processNext = async (): Promise<void> => {
         if (fatalError) return;
         const row = queue.shift();
         if (!row) return;
@@ -564,7 +588,9 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
         // nothing changed, so all-skip runs do zero interim writes.
         if (!dryRun && done % checkpointEvery === 0) void writeState(false);
         options.onProgress?.({ done, total, currentActivityId: row.id });
-      }
+        return processNext();
+      };
+      return processNext();
     };
 
     await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));

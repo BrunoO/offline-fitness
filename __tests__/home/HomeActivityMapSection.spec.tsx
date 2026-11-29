@@ -1,6 +1,6 @@
 import { HomeActivityMapSection } from '@/features/home/components/HomeActivityMapSection';
 import { createStyles } from '@/features/home/screens/HomeScreen.styles';
-import { ActivityStream } from '@/shared';
+import type { ActivityStream } from '@/shared';
 import { resolveThemeById } from '@/theme';
 import { render } from '@testing-library/react-native';
 import React from 'react';
@@ -10,9 +10,11 @@ jest.mock('@expo/vector-icons', () => ({
 }));
 
 jest.mock('@/features/maps/components/MiniMapComponent', () => {
-  const React = require('react');
-  const { View, Text } = require('react-native');
-  return function MockMiniMapComponent(props: any) {
+  const { View, Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  interface MockMiniMapProps {
+    title?: string;
+  }
+  return function MockMiniMapComponent(props: MockMiniMapProps) {
     return (
       <View testID="mock-mini-map">
         <Text>{props.title ?? 'MiniMap'}</Text>

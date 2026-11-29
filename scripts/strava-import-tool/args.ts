@@ -63,6 +63,42 @@ function requireValue(flag: string, value: string | undefined): string {
   return value;
 }
 
+const VALUE_FLAGS = new Set([
+  '--archive',
+  '--root',
+  '--user',
+  '--profile',
+  '--tz',
+  '--concurrency'
+]);
+
+function assignValueOption(options: ToolOptions, flag: string, raw: string): void {
+  switch (flag) {
+    case '--archive':
+      options.archivePath = raw;
+      return;
+    case '--root':
+      options.rootUrl = raw;
+      return;
+    case '--user':
+      options.username = raw;
+      return;
+    case '--profile':
+      options.profile = raw;
+      return;
+    case '--tz':
+      options.timezone = raw;
+      return;
+    case '--concurrency': {
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 32) {
+        throw new Error(`--concurrency must be a whole number from 1 to 32 (got "${raw}".)`);
+      }
+      options.concurrency = parsed;
+    }
+  }
+}
+
 export function parseArgs(argv: string[]): ToolOptions {
   const options: ToolOptions = {
     command: 'help',
@@ -85,38 +121,19 @@ export function parseArgs(argv: string[]): ToolOptions {
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
     switch (flag) {
-      case '--archive':
-        options.archivePath = requireValue(flag, argv[++i]);
-        break;
-      case '--root':
-        options.rootUrl = requireValue(flag, argv[++i]);
-        break;
-      case '--user':
-        options.username = requireValue(flag, argv[++i]);
-        break;
-      case '--profile':
-        options.profile = requireValue(flag, argv[++i]);
-        break;
-      case '--tz':
-        options.timezone = requireValue(flag, argv[++i]);
-        break;
-      case '--concurrency': {
-        const raw = requireValue(flag, argv[++i]);
-        const parsed = Number(raw);
-        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 32) {
-          throw new Error(`--concurrency must be a whole number from 1 to 32 (got "${raw}".)`);
-        }
-        options.concurrency = parsed;
-        break;
-      }
       case '--dry-run':
         options.dryRun = true;
         break;
       case '--password-stdin':
         options.passwordFromStdin = true;
         break;
-      default:
+      default: {
+        if (VALUE_FLAGS.has(flag)) {
+          assignValueOption(options, flag, requireValue(flag, argv[++i]));
+          break;
+        }
         throw new Error(`Unknown option "${flag}" — see the usage below.\n\n${USAGE}`);
+      }
     }
   }
 

@@ -1,6 +1,32 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { heartRateService } from '@/features/heart-rate/services/heartRate';
+import type {
+  HeartRateBatteryLevelEvent,
+  HeartRateConnectionStateEvent,
+  HeartRateDevice,
+  HeartRateSampleEvent,
+  HeartRateScanStateEvent
+} from '../../modules/heart-rate/src';
+
+type HeartRateEventPayload =
+  | HeartRateBatteryLevelEvent
+  | HeartRateConnectionStateEvent
+  | HeartRateDevice
+  | HeartRateSampleEvent
+  | HeartRateScanStateEvent;
+type MockListener = (payload: unknown) => void;
+type AsyncMock = jest.Mock<Promise<unknown>, unknown[]>;
+interface MockNativeModule {
+  getCapabilities: AsyncMock;
+  startScan: AsyncMock;
+  stopScan: AsyncMock;
+  connectToDevice: AsyncMock;
+  disconnectFromDevice: AsyncMock;
+  startHrStreaming: AsyncMock;
+  stopHrStreaming: AsyncMock;
+  getConnectedDeviceId: AsyncMock;
+}
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
@@ -11,7 +37,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   }
 }));
 
-const mockListeners: Record<string, ((payload: any) => void)[]> = {};
+const mockListeners: Record<string, MockListener[]> = {};
 
 jest.mock('../../modules/heart-rate/src', () => {
   const mockNative = {
@@ -26,47 +52,51 @@ jest.mock('../../modules/heart-rate/src', () => {
     stopHrStreaming: jest.fn().mockResolvedValue(undefined),
     getConnectedDeviceId: jest.fn().mockResolvedValue(null)
   };
-  (global as any).__mockNative = mockNative;
+  (globalThis as typeof globalThis & { __mockNative: MockNativeModule }).__mockNative = mockNative;
+  const registerListener = <Payload>(
+    event: string,
+    callback: (payload: Payload) => void
+  ): { remove: () => void } => {
+    (mockListeners[event] ??= []).push(payload => callback(payload as Payload));
+    return { remove: () => undefined };
+  };
   return {
     __esModule: true,
     HeartRate: mockNative,
     heartRateEvents: {
-      addDeviceFoundListener: jest.fn((cb: any) => {
-        (mockListeners.onDeviceFound ??= []).push(cb);
-        return { remove: () => {} };
-      }),
-      addScanStateListener: jest.fn((cb: any) => {
-        (mockListeners.onScanStateChanged ??= []).push(cb);
-        return { remove: () => {} };
-      }),
-      addConnectionStateListener: jest.fn((cb: any) => {
-        (mockListeners.onConnectionStateChanged ??= []).push(cb);
-        return { remove: () => {} };
-      }),
-      addHeartRateListener: jest.fn((cb: any) => {
-        (mockListeners.onHeartRate ??= []).push(cb);
-        return { remove: () => {} };
-      }),
-      addBatteryLevelListener: jest.fn((cb: any) => {
-        (mockListeners.onBatteryLevel ??= []).push(cb);
-        return { remove: () => {} };
-      })
+      addDeviceFoundListener: jest.fn((callback: (payload: HeartRateDevice) => void) =>
+        registerListener('onDeviceFound', callback)
+      ),
+      addScanStateListener: jest.fn((callback: (payload: HeartRateScanStateEvent) => void) =>
+        registerListener('onScanStateChanged', callback)
+      ),
+      addConnectionStateListener: jest.fn(
+        (callback: (payload: HeartRateConnectionStateEvent) => void) =>
+          registerListener('onConnectionStateChanged', callback)
+      ),
+      addHeartRateListener: jest.fn((callback: (payload: HeartRateSampleEvent) => void) =>
+        registerListener('onHeartRate', callback)
+      ),
+      addBatteryLevelListener: jest.fn((callback: (payload: HeartRateBatteryLevelEvent) => void) =>
+        registerListener('onBatteryLevel', callback)
+      )
     }
   };
 });
 
-const mockNative = (global as any).__mockNative;
+const mockNative = (globalThis as typeof globalThis & { __mockNative: MockNativeModule })
+  .__mockNative;
 
-function emit(event: string, payload: any) {
+function emit(event: string, payload: HeartRateEventPayload): void {
   (mockListeners[event] ?? []).forEach(cb => cb(payload));
 }
 
 describe('heartRateService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
-    (AsyncStorage as any).getItem = jest.fn().mockResolvedValue(null);
-    (AsyncStorage as any).setItem = jest.fn().mockResolvedValue(undefined);
-    (AsyncStorage as any).removeItem = jest.fn().mockResolvedValue(undefined);
+    jest.mocked(AsyncStorage.getItem).mockResolvedValue(null);
+    jest.mocked(AsyncStorage.setItem).mockResolvedValue(undefined);
+    jest.mocked(AsyncStorage.removeItem).mockResolvedValue(undefined);
     await heartRateService.ready();
   });
 

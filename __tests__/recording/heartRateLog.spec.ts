@@ -1,12 +1,17 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 import {
   readHeartRateLog,
   heartRateLogUri,
   appendHeartRateSample
 } from '@/features/recording/services/heartRateLog';
 import type { RecordingMeta } from '@/features/recording/services/gpsTracker';
+import * as FileSystem from 'expo-file-system';
 
 const LOG_URI = 'file:///tmp/heartrate.jsonl';
+const mockFileSystem = FileSystem as typeof FileSystem & {
+  __setMockFiles: (files: Record<string, string>) => void;
+  __clearMockFiles: () => void;
+};
+const { __setMockFiles, __clearMockFiles } = mockFileSystem;
 
 function makeMeta(overrides: Partial<RecordingMeta> = {}): RecordingMeta {
   return {
@@ -25,7 +30,6 @@ function makeMeta(overrides: Partial<RecordingMeta> = {}): RecordingMeta {
 
 describe('heartRateLog', () => {
   beforeEach(() => {
-    const { __clearMockFiles } = require('expo-file-system') as { __clearMockFiles: () => void };
     __clearMockFiles();
   });
 
@@ -36,9 +40,6 @@ describe('heartRateLog', () => {
   });
 
   it('reads and sorts samples', () => {
-    const { __setMockFiles } = require('expo-file-system') as {
-      __setMockFiles: (files: Record<string, unknown>) => void;
-    };
     const lines = [
       JSON.stringify({ t: 3, bpm: 72 }),
       JSON.stringify({ t: 1, bpm: 70 }),
@@ -54,9 +55,6 @@ describe('heartRateLog', () => {
   });
 
   it('skips malformed lines', () => {
-    const { __setMockFiles } = require('expo-file-system') as {
-      __setMockFiles: (files: Record<string, unknown>) => void;
-    };
     const lines = [
       JSON.stringify({ t: 1, bpm: 70 }),
       'not json',
@@ -74,7 +72,6 @@ describe('heartRateLog', () => {
   });
 
   it('appendHeartRateSample creates file when missing', () => {
-    const { __setMockFiles } = require('expo-file-system') as any;
     __setMockFiles({});
     appendHeartRateSample(LOG_URI, { t: 1, bpm: 70 });
     const result = readHeartRateLog(LOG_URI);
@@ -83,7 +80,6 @@ describe('heartRateLog', () => {
   });
 
   it('appendHeartRateSample appends to existing file', () => {
-    const { __setMockFiles } = require('expo-file-system') as any;
     __setMockFiles({ [LOG_URI]: JSON.stringify({ t: 1, bpm: 70 }) + '\n' });
     appendHeartRateSample(LOG_URI, { t: 2, bpm: 72 });
     const result = readHeartRateLog(LOG_URI);

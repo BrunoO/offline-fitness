@@ -660,6 +660,13 @@ function useAutoClearNotice(notice: string | null, clear: () => void) {
   }, [notice, clear]);
 }
 
+function resolveInitialRenderMode(
+  requestedMode: FlyoverRenderMode | undefined,
+  canUse3D: boolean
+): FlyoverRenderMode {
+  return requestedMode === '2.5d' || !canUse3D ? '2.5d' : '3d';
+}
+
 export function FlyoverScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -677,8 +684,7 @@ export function FlyoverScreen() {
   const [is3DUnavailable, setIs3DUnavailable] = useState(false);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const canUse3D = Platform.OS === 'android' && HAS_GOOGLE_MAPS_KEY && !is3DUnavailable;
-  const initialMode: FlyoverRenderMode =
-    route.params?.initialMode === '2.5d' || !canUse3D ? '2.5d' : '3d';
+  const initialMode = resolveInitialRenderMode(route.params?.initialMode, canUse3D);
 
   const [renderMode, setRenderMode] = useState<FlyoverRenderMode>(initialMode);
   const [mapType25D, setMapType25D] = useState<MapType>('hybrid');

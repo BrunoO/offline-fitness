@@ -1812,6 +1812,122 @@ function useDeferredMount(): boolean {
   return isReady;
 }
 
+interface ActivityAnalysisSectionsProps {
+  activeTab: AnalysisTab;
+  item: Activity;
+  isLoadingMatches: boolean;
+  similarActivities: Activity[];
+  similarActivitiesByTrack: { activity: Activity; similarity: number; reversed: boolean }[];
+  trackSimilarCount: number;
+  trackReverseCount: number;
+  trackSimilarityThreshold: number;
+  exportProgress: number;
+  trackTrendLineData: { x: Date; y: number }[];
+  mapWidth: number;
+  selectedActivityId?: string | null;
+  comparisonColor: string;
+  onOpenSettings: () => void;
+  onExport: () => void;
+  onActivityPress: (activity: Activity) => void;
+  isStreamResolved: boolean;
+  splits: readonly StreamSplit[];
+  hrZoneDistribution: HeartRateZoneDistribution | null;
+  altitudeDataXY: { x: number; y: number }[] | undefined;
+  elevationGain: { x: number; y: number }[] | undefined;
+  heartRateDataXY: { x: number; y: number }[] | undefined;
+  heartRateSummary: { avg: number; max: number } | null;
+  hasDistanceAxis: boolean;
+  hasTimeAxis: boolean;
+  scrubX: number | null;
+  scrubDetails: { x: number; altitude: number } | null;
+  onScrubChange: (x: number | null) => void;
+}
+
+function ActivityAnalysisSections({
+  activeTab,
+  item,
+  isLoadingMatches,
+  similarActivities,
+  similarActivitiesByTrack,
+  trackSimilarCount,
+  trackReverseCount,
+  trackSimilarityThreshold,
+  exportProgress,
+  trackTrendLineData,
+  mapWidth,
+  selectedActivityId,
+  comparisonColor,
+  onOpenSettings,
+  onExport,
+  onActivityPress,
+  isStreamResolved,
+  splits,
+  hrZoneDistribution,
+  altitudeDataXY,
+  elevationGain,
+  heartRateDataXY,
+  heartRateSummary,
+  hasDistanceAxis,
+  hasTimeAxis,
+  scrubX,
+  scrubDetails,
+  onScrubChange
+}: Readonly<ActivityAnalysisSectionsProps>): JSX.Element {
+  return (
+    <>
+      {activeTab === 'routes' ? (
+        <RouteMatchesSection
+          item={item}
+          isLoading={isLoadingMatches}
+          similarActivities={similarActivities}
+          similarActivitiesByTrack={similarActivitiesByTrack}
+          trackSimilarCount={trackSimilarCount}
+          trackReverseCount={trackReverseCount}
+          trackSimilarityThreshold={trackSimilarityThreshold}
+          exportProgress={exportProgress}
+          trackTrendLineData={trackTrendLineData}
+          mapWidth={mapWidth}
+          selectedActivityId={selectedActivityId}
+          comparisonColor={comparisonColor}
+          onOpenSettings={onOpenSettings}
+          onExport={onExport}
+          onActivityPress={onActivityPress}
+        />
+      ) : null}
+      {activeTab === 'overview' ? (
+        <OverviewSection
+          item={item}
+          isLoading={!isStreamResolved}
+          splits={splits}
+          hrZoneDistribution={hrZoneDistribution}
+          altitudeDataXY={altitudeDataXY}
+          mapWidth={mapWidth}
+          hasDistanceAxis={hasDistanceAxis}
+          scrubX={scrubX}
+          scrubDetails={scrubDetails}
+          onScrubChange={onScrubChange}
+        />
+      ) : null}
+      {activeTab === 'charts' ? (
+        <TelemetryChartsSection
+          isLoading={!isStreamResolved}
+          altitudeDataXY={altitudeDataXY}
+          elevationGain={elevationGain}
+          heartRateDataXY={heartRateDataXY}
+          heartRateSummary={heartRateSummary}
+          hrZoneDistribution={hrZoneDistribution}
+          hasDistanceAxis={hasDistanceAxis}
+          hasTimeAxis={hasTimeAxis}
+          mapWidth={mapWidth}
+          scrubX={scrubX}
+          scrubDetails={scrubDetails}
+          onScrubChange={onScrubChange}
+        />
+      ) : null}
+    </>
+  );
+}
+
 interface ActivityMapSectionProps {
   isReadyToMount: boolean;
   stream: ActivityStream | undefined;
@@ -2051,57 +2167,36 @@ export function ActivityAnalysisView({
           similarCount={similarActivities.length}
         />
 
-        {activeTab === 'routes' ? (
-          <RouteMatchesSection
-            item={item}
-            isLoading={isLoadingMatches}
-            similarActivities={similarActivities}
-            similarActivitiesByTrack={similarActivitiesByTrack}
-            trackSimilarCount={trackSimilarCount}
-            trackReverseCount={trackReverseCount}
-            trackSimilarityThreshold={trackSimilarityThreshold}
-            exportProgress={exportProgress}
-            trackTrendLineData={trackTrendLineData}
-            mapWidth={mapWidth}
-            selectedActivityId={selectedSimilarActivity?.id}
-            comparisonColor={comparisonColor}
-            onOpenSettings={() => setIsMatchSettingsVisible(true)}
-            onExport={handleExport}
-            onActivityPress={handleActivityPress}
-          />
-        ) : null}
-
-        {activeTab === 'overview' ? (
-          <OverviewSection
-            item={item}
-            isLoading={!isStreamResolved}
-            splits={splits}
-            hrZoneDistribution={hrZoneDistribution}
-            altitudeDataXY={altitudeDataXY}
-            mapWidth={mapWidth}
-            hasDistanceAxis={hasDistanceAxis}
-            scrubX={scrubX}
-            scrubDetails={scrubDetails}
-            onScrubChange={setScrubX}
-          />
-        ) : null}
-
-        {activeTab === 'charts' ? (
-          <TelemetryChartsSection
-            isLoading={!isStreamResolved}
-            altitudeDataXY={altitudeDataXY}
-            elevationGain={elevationGain}
-            heartRateDataXY={heartRateDataXY}
-            heartRateSummary={heartRateSummary}
-            hrZoneDistribution={hrZoneDistribution}
-            hasDistanceAxis={hasDistanceAxis}
-            hasTimeAxis={!!timeData?.length}
-            mapWidth={mapWidth}
-            scrubX={scrubX}
-            scrubDetails={scrubDetails}
-            onScrubChange={setScrubX}
-          />
-        ) : null}
+        <ActivityAnalysisSections
+          activeTab={activeTab}
+          item={item}
+          isLoadingMatches={isLoadingMatches}
+          similarActivities={similarActivities}
+          similarActivitiesByTrack={similarActivitiesByTrack}
+          trackSimilarCount={trackSimilarCount}
+          trackReverseCount={trackReverseCount}
+          trackSimilarityThreshold={trackSimilarityThreshold}
+          exportProgress={exportProgress}
+          trackTrendLineData={trackTrendLineData}
+          mapWidth={mapWidth}
+          selectedActivityId={selectedSimilarActivity?.id}
+          comparisonColor={comparisonColor}
+          onOpenSettings={() => setIsMatchSettingsVisible(true)}
+          onExport={handleExport}
+          onActivityPress={handleActivityPress}
+          isStreamResolved={isStreamResolved}
+          splits={splits}
+          hrZoneDistribution={hrZoneDistribution}
+          altitudeDataXY={altitudeDataXY}
+          elevationGain={elevationGain}
+          heartRateDataXY={heartRateDataXY}
+          heartRateSummary={heartRateSummary}
+          hasDistanceAxis={hasDistanceAxis}
+          hasTimeAxis={Boolean(timeData?.length)}
+          scrubX={scrubX}
+          scrubDetails={scrubDetails}
+          onScrubChange={setScrubX}
+        />
       </ScrollView>
       {isMatchSettingsVisible ? (
         <MatchSettingsModal

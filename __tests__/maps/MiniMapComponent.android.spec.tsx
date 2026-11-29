@@ -13,10 +13,10 @@ jest.mock('@expo/vector-icons', () => ({
 const mockNavigate = jest.fn();
 
 jest.mock('@react-navigation/native', () => {
-  const React = require('react');
+  const ReactModule = jest.requireActual<typeof import('react')>('react');
   return {
     useFocusEffect: (cb: () => void) => {
-      React.useEffect(() => {
+      ReactModule.useEffect(() => {
         cb();
       }, [cb]);
     },

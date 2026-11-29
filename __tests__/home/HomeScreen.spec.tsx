@@ -1,16 +1,14 @@
-import React from 'react';
-import { render, fireEvent, act } from '@testing-library/react-native';
+import { render, fireEvent } from '@testing-library/react-native';
 
 import { HomeScreen } from '@/features/home/screens/HomeScreen';
 import { ThemeProvider } from '@/theme';
 import { SettingsProvider } from '@/features/stats/StatsTabSettingsContext';
 import { makeTestActivity } from '../helpers/testActivities';
-import { Activity } from '@/shared';
+import type { Activity, HomeScreenProps } from '@/shared';
 
 jest.mock('react-native-worklets', () => ({}));
 jest.mock('react-native-reanimated', () => {
-  const React = require('react');
-  const { View } = require('react-native');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     __esModule: true,
     default: {
@@ -80,10 +78,11 @@ const mockUseActivities = jest.fn(() => ({
   getRecentActivity: () => mockActivities[0] ?? null
 }));
 
-const mockNavigation: any = {
+const mockNavigation = {
   navigate: jest.fn(),
-  setOptions: jest.fn()
-};
+  setOptions: jest.fn(),
+  addListener: jest.fn(() => jest.fn())
+} as unknown as HomeScreenProps['navigation'];
 
 const renderScreen = () =>
   render(

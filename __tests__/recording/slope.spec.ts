@@ -1,11 +1,4 @@
-import {
-  LiveSlopeCalculator,
-  SLOPE_DEADBAND_BARO_M,
-  SLOPE_DEADBAND_GPS_M,
-  SLOPE_MIN_DISTANCE_M,
-  SLOPE_WINDOW_METERS,
-  SLOPE_WINDOW_MS
-} from '@/features/recording/services/slope';
+import { LiveSlopeCalculator, SLOPE_MIN_DISTANCE_M } from '@/features/recording/services/slope';
 
 describe('LiveSlopeCalculator', () => {
   it('initializes with null slope', () => {

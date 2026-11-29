@@ -16,7 +16,7 @@ import {
   shortestAngularDifference,
   smoothSpeeds
 } from '@/features/maps';
-import { FlyoverPoint } from '@/features/maps/types/flyover.types';
+import type { FlyoverPoint, FlyoverTrack } from '@/features/maps/types/flyover.types';
 import { ActivityStream, LatLng } from '@/shared';
 
 const SAMPLE_GPX = `<?xml version="1.0" encoding="UTF-8"?>
@@ -308,7 +308,15 @@ describe('getFlyoverPointAtProgress', () => {
   const track = buildFlyoverTrack(stream);
 
   it('returns null on empty track', () => {
-    expect(getFlyoverPointAtProgress({ points: [] } as any, 0.5)).toBeNull();
+    const emptyTrack: FlyoverTrack = {
+      points: [],
+      totalDistance: 0,
+      totalDuration: 0,
+      minAltitude: 0,
+      maxAltitude: 0,
+      maxSpeed: 0
+    };
+    expect(getFlyoverPointAtProgress(emptyTrack, 0.5)).toBeNull();
   });
 
   it('returns start point on progress <= 0', () => {

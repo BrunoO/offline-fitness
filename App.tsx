@@ -105,7 +105,7 @@ function AppContent() {
         };
         void runBackgroundBackfill();
       });
-  }, [reloadActivitiesFromLocalStorage]);
+  }, [fadeAnim, reloadActivitiesFromLocalStorage]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

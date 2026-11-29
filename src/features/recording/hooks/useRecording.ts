@@ -16,8 +16,10 @@ import { buildRecordedActivity } from '../services/buildRecordedActivity';
 import { PROFILE_CAPTURE_OPTIONS, saveLastRecordingProfile } from '../services/profiles';
 import {
   applyLowResourceCaptureOptions,
+  allowsLiveRecordingProcessing,
   loadLowResourceRecordingMode,
-  LOW_RESOURCE_UI_THROTTLE_MS
+  LOW_RESOURCE_UI_THROTTLE_MS,
+  shouldAttachHeartRateToCapture
 } from '../services/lowResourceMode';
 import { replaySession } from '../services/replaySession';
 import { LiveSlopeCalculator, PROFILE_STATIONARY_SPEED } from '../services/slope';
@@ -148,6 +150,50 @@ const loadStoppedSessionData = async (
   return { meta, summary, splits: replay.splits, heartRateSummary };
 };
 
+type ActiveSessionHydration =
+  | { readonly kind: 'stopped'; readonly data: StoppedSessionData }
+  | {
+      readonly kind: 'live';
+      readonly phase: 'recording' | 'paused';
+      readonly meta: RecordingMeta;
+      readonly splitDetector: SplitDetector | null;
+      readonly slopeCalculator: LiveSlopeCalculator | null;
+    };
+
+const prepareActiveSessionHydration = async (
+  nextState: RecordingState,
+  capabilities: GpsTrackerCapabilities
+): Promise<ActiveSessionHydration | null> => {
+  const sessionId = nextState.sessionId;
+  if (!sessionId) {
+    return null;
+  }
+  if (nextState.phase === 'stopped-unsaved') {
+    return {
+      kind: 'stopped',
+      data: await loadStoppedSessionData(sessionId, null)
+    };
+  }
+  if (nextState.phase !== 'recording' && nextState.phase !== 'paused') {
+    return null;
+  }
+
+  const meta = await GpsTracker.getSessionMeta(sessionId);
+  const isLowResourceSession = meta.capture.lowPowerMode === true;
+  return {
+    kind: 'live',
+    phase: nextState.phase,
+    meta,
+    splitDetector: isLowResourceSession ? null : await createLiveSplitDetector(meta.profile),
+    slopeCalculator: isLowResourceSession
+      ? null
+      : new LiveSlopeCalculator(
+          meta.profile,
+          Boolean(capabilities.hasBarometer && meta.capture.useBarometer)
+        )
+  };
+};
+
 const persistSessionAsActivity = async (
   sessionId: string,
   name: string,
@@ -238,6 +284,9 @@ export function useRecording(): UseRecordingResult {
   const [isBusy, setIsBusy] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [unfinished, setUnfinished] = useState<RecordingMeta[]>([]);
+  const [isLowResourceMode, setIsLowResourceMode] = useState<boolean>(false);
+  const isLowResourceModeRef = useRef<boolean>(false);
+  const lastUiEmitWallMsRef = useRef<number>(0);
 
   useEffect(() => {
     let isMounted = true;
@@ -246,34 +295,34 @@ export function useRecording(): UseRecordingResult {
       nextState: RecordingState,
       nextCapabilities: GpsTrackerCapabilities
     ) => {
-      if (!nextState.sessionId) {
-        return;
-      }
       try {
-        if (nextState.phase === 'stopped-unsaved') {
-          const loaded = await loadStoppedSessionData(nextState.sessionId, null);
-          if (isMounted) {
-            setActiveProfile(loaded.meta.profile);
-            setSummary(loaded.summary);
-            setSplits(loaded.splits);
-            setHeartRateSummary(loaded.heartRateSummary);
-          }
+        const hydration = await prepareActiveSessionHydration(nextState, nextCapabilities);
+        if (!hydration || !isMounted) return;
+        if (hydration.kind === 'stopped') {
+          setActiveProfile(hydration.data.meta.profile);
+          setSummary(hydration.data.summary);
+          setSplits(hydration.data.splits);
+          setHeartRateSummary(hydration.data.heartRateSummary);
           return;
         }
-        if (nextState.phase === 'recording' || nextState.phase === 'paused') {
-          const meta = await GpsTracker.getSessionMeta(nextState.sessionId);
-          const detector = await createLiveSplitDetector(meta.profile);
-          if (isMounted) {
-            setActiveProfile(meta.profile);
-            splitDetectorRef.current ??= detector;
-            slopeCalculatorRef.current ??= new LiveSlopeCalculator(
-              meta.profile,
-              Boolean(nextCapabilities.hasBarometer && meta.capture.useBarometer)
-            );
-            if (nextState.phase === 'recording') {
-              heartRateService.attachRecording(meta);
-            }
-          }
+        const lowResourceSession = !allowsLiveRecordingProcessing(hydration.meta.capture);
+        isLowResourceModeRef.current = lowResourceSession;
+        setActiveProfile(hydration.meta.profile);
+        setIsLowResourceMode(lowResourceSession);
+        if (hydration.splitDetector) {
+          splitDetectorRef.current ??= hydration.splitDetector;
+        }
+        if (hydration.slopeCalculator) {
+          slopeCalculatorRef.current ??= hydration.slopeCalculator;
+        }
+        if (
+          hydration.phase === 'recording' &&
+          shouldAttachHeartRateToCapture(
+            hydration.meta.capture,
+            heartRateService.getState().connectionState === 'connected'
+          )
+        ) {
+          heartRateService.attachRecording(hydration.meta);
         }
       } catch (cause: unknown) {
         simpleLogger.error('Could not load the active session', cause);
@@ -324,24 +373,31 @@ export function useRecording(): UseRecordingResult {
     };
   }, []);
 
-  const [isLowResourceMode, setIsLowResourceMode] = useState<boolean>(false);
-  const isLowResourceModeRef = useRef<boolean>(false);
-  const lastUiEmitWallMsRef = useRef<number>(0);
-
   useEffect(() => {
     let isMounted = true;
-    const refreshLowResourceMode = () => {
-      void loadLowResourceRecordingMode().then(enabled => {
-        if (isMounted) {
-          isLowResourceModeRef.current = enabled;
-          setIsLowResourceMode(enabled);
+    const refreshLowResourceMode = async () => {
+      let effectiveMode = await loadLowResourceRecordingMode();
+      try {
+        const currentState = await GpsTracker.getRecordingState();
+        if (
+          (currentState.phase === 'recording' || currentState.phase === 'paused') &&
+          currentState.sessionId
+        ) {
+          const meta = await GpsTracker.getSessionMeta(currentState.sessionId);
+          effectiveMode = meta.capture.lowPowerMode === true;
         }
-      });
+      } catch {
+        // Fall back to the saved preference when the native module is unavailable.
+      }
+      if (isMounted) {
+        isLowResourceModeRef.current = effectiveMode;
+        setIsLowResourceMode(effectiveMode);
+      }
     };
-    refreshLowResourceMode();
+    void refreshLowResourceMode();
     const sub = AppState.addEventListener('change', nextAppState => {
       if (nextAppState === 'active') {
-        refreshLowResourceMode();
+        void refreshLowResourceMode();
       }
     });
     return () => {
@@ -404,10 +460,15 @@ export function useRecording(): UseRecordingResult {
       if (nextState.phase === 'recording' && nextState.sessionId !== undefined) {
         try {
           const meta = await GpsTracker.getSessionMeta(nextState.sessionId);
+          const lowResourceSession = meta.capture.lowPowerMode === true;
+          isLowResourceModeRef.current = lowResourceSession;
+          setIsLowResourceMode(lowResourceSession);
           setActiveProfile(meta.profile);
           if (
-            !isLowResourceModeRef.current ||
-            heartRateService.getState().connectionState === 'connected'
+            shouldAttachHeartRateToCapture(
+              meta.capture,
+              heartRateService.getState().connectionState === 'connected'
+            )
           ) {
             heartRateService.attachRecording(meta);
           }
@@ -576,7 +637,12 @@ export function useRecording(): UseRecordingResult {
         });
         setActiveProfile(profile);
         void saveLastRecordingProfile(profile);
-        if (!lowResource || heartRateService.getState().connectionState === 'connected') {
+        if (
+          shouldAttachHeartRateToCapture(
+            capture,
+            heartRateService.getState().connectionState === 'connected'
+          )
+        ) {
           heartRateService.attachRecording(meta);
         }
         splitDetectorRef.current = lowResource ? null : await createLiveSplitDetector(profile);
@@ -609,7 +675,7 @@ export function useRecording(): UseRecordingResult {
         return false;
       }
     },
-    [requestPermissions, capabilities]
+    [requestPermissions, capabilities, setIsLowResourceMode]
   );
 
   const pause = useCallback(async () => {

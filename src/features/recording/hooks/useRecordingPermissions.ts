@@ -25,19 +25,26 @@ export interface RecordingPermissions {
   requestPermissions: () => Promise<boolean>;
 }
 
-const hasPreciseLocationGrant = async (): Promise<boolean> => {
-  if (Platform.OS !== 'android' || Number(Platform.Version) < ANDROID_12_API_LEVEL) {
+export async function verifyPreciseLocationGrant(
+  platform: string,
+  platformVersion: number,
+  checkFinePermission: typeof PermissionsAndroid.check | undefined
+): Promise<boolean> {
+  if (platform !== 'android' || platformVersion < ANDROID_12_API_LEVEL) {
     return true;
   }
-  if (typeof PermissionsAndroid.check !== 'function') {
-    return true;
+  if (typeof checkFinePermission !== 'function') {
+    return false;
   }
   try {
-    return await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+    return await checkFinePermission(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
   } catch {
-    return true;
+    return false;
   }
-};
+}
+
+const hasPreciseLocationGrant = (): Promise<boolean> =>
+  verifyPreciseLocationGrant(Platform.OS, Number(Platform.Version), PermissionsAndroid.check);
 
 const requestNotificationPermission = async (): Promise<boolean> => {
   if (Platform.OS !== 'android' || Number(Platform.Version) < ANDROID_13_API_LEVEL) {

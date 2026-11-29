@@ -22,7 +22,13 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useRecording } from '../hooks/useRecording';
 import { HeartRateCard } from '@/features/heart-rate';
 import { STACK_ROUTES } from '@/constants';
-import type { LiveStats, Profile, RecordingMeta, RecordingSummary } from '../services/gpsTracker';
+import type {
+  LiveStats,
+  Profile,
+  RecordingMeta,
+  RecordingState,
+  RecordingSummary
+} from '../services/gpsTracker';
 import type { SplitEvent } from '../services/splits';
 import {
   DEFAULT_RECORDING_PROFILE,
@@ -54,6 +60,20 @@ const MIN_PACE_SPEED_BY_PROFILE: Record<Profile, number> = {
 const MIN_DISTANCE_FOR_AVG_SPEED_M = 25;
 
 export type RateDisplayMode = 'pace' | 'speed';
+
+function isLiveRecordingPhase(phase: RecordingState['phase']): boolean {
+  return phase === 'recording' || phase === 'paused';
+}
+
+function resolveRateMode(
+  override: { profile: Profile; mode: RateDisplayMode } | null,
+  profile: Profile
+): RateDisplayMode {
+  if (override?.profile === profile) {
+    return override.mode;
+  }
+  return defaultRateModeForProfile(profile);
+}
 
 export const defaultRateModeForProfile = (profile: Profile): RateDisplayMode =>
   profile === 'cycling' ? 'speed' : 'pace';
@@ -262,7 +282,7 @@ export function RecordingScreen({
     mode: RateDisplayMode;
   } | null>(null);
   const [isScreenLocked, setIsScreenLocked] = useState(false);
-  const isLive = state.phase === 'recording' || state.phase === 'paused';
+  const isLive = isLiveRecordingPhase(state.phase);
 
   useEffect(() => {
     if (state.phase !== 'idle') {
@@ -318,10 +338,7 @@ export function RecordingScreen({
   };
 
   const displayedProfile = activeProfile ?? profile;
-  const rateMode: RateDisplayMode =
-    rateOverride?.profile === displayedProfile
-      ? rateOverride.mode
-      : defaultRateModeForProfile(displayedProfile);
+  const rateMode = resolveRateMode(rateOverride, displayedProfile);
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={KEYBOARD_AVOIDING_BEHAVIOR}>

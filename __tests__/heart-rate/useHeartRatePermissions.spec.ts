@@ -3,19 +3,21 @@ import { Platform, PermissionsAndroid } from 'react-native';
 import { useHeartRatePermissions } from '@/features/heart-rate/hooks/useHeartRatePermissions';
 
 describe('useHeartRatePermissions', () => {
+  type PermissionResults = Awaited<ReturnType<typeof PermissionsAndroid.requestMultiple>>;
+
   beforeEach(() => {
-    jest.resetAllMocks();
+    jest.restoreAllMocks();
     Object.defineProperty(Platform, 'OS', { value: 'android', writable: true, configurable: true });
     Object.defineProperty(Platform, 'Version', { value: 31, writable: true, configurable: true });
-    (PermissionsAndroid as any).request = jest.fn();
-    (PermissionsAndroid as any).requestMultiple = jest.fn();
+    jest.spyOn(PermissionsAndroid, 'request').mockResolvedValue(PermissionsAndroid.RESULTS.DENIED);
+    jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({} as PermissionResults);
   });
 
   it('requests both BLE permissions on Android 12+', async () => {
-    (PermissionsAndroid.requestMultiple as jest.Mock).mockResolvedValue({
+    jest.mocked(PermissionsAndroid.requestMultiple).mockResolvedValue({
       [PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN]: PermissionsAndroid.RESULTS.GRANTED,
       [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT]: PermissionsAndroid.RESULTS.GRANTED
-    });
+    } as PermissionResults);
 
     const { result } = renderHook(() => useHeartRatePermissions());
     let granted = false;
@@ -26,10 +28,10 @@ describe('useHeartRatePermissions', () => {
   });
 
   it('returns false if one BLE permission denied', async () => {
-    (PermissionsAndroid.requestMultiple as jest.Mock).mockResolvedValue({
+    jest.mocked(PermissionsAndroid.requestMultiple).mockResolvedValue({
       [PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN]: PermissionsAndroid.RESULTS.GRANTED,
       [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT]: PermissionsAndroid.RESULTS.DENIED
-    });
+    } as PermissionResults);
 
     const { result } = renderHook(() => useHeartRatePermissions());
     let granted = true;
@@ -41,7 +43,7 @@ describe('useHeartRatePermissions', () => {
 
   it('requests fine location on Android 11 and below', async () => {
     Object.defineProperty(Platform, 'Version', { value: 30, writable: true, configurable: true });
-    (PermissionsAndroid.request as jest.Mock).mockResolvedValue(PermissionsAndroid.RESULTS.GRANTED);
+    jest.mocked(PermissionsAndroid.request).mockResolvedValue(PermissionsAndroid.RESULTS.GRANTED);
 
     const { result } = renderHook(() => useHeartRatePermissions());
     let granted = false;

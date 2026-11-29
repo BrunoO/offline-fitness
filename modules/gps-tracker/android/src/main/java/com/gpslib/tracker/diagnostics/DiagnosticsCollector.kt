@@ -79,7 +79,7 @@ object DiagnosticsCollector {
             .put("exceptionClass", throwable.javaClass.name)
             .put("message", throwable.message ?: JSONObject.NULL)
             .put("stackTrace", Log.getStackTraceString(throwable))
-            .put("recordingPhase", TrackingSession.phase.wireName)
+            .put("recordingPhase", TrackingSession.phase.toWireValue())
             .put("activeSessionId", TrackingSession.meta?.sessionId ?: JSONObject.NULL)
             .put("memory", memorySnapshotJson(context))
             .put("logcatTail", captureSelfLogcat())
@@ -255,7 +255,7 @@ object DiagnosticsCollector {
             "playServicesVersionCode" to gmsInfo.second,
             "isIgnoringBatteryOptimizations" to isIgnoringBattery,
             "isPowerSaveMode" to isPowerSaveMode,
-            "recordingPhase" to TrackingSession.phase.wireName,
+            "recordingPhase" to TrackingSession.phase.toWireValue(),
             "activeSessionId" to TrackingSession.meta?.sessionId,
             "memory" to memorySnapshotMap(context)
         )

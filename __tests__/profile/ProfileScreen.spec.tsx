@@ -16,8 +16,7 @@ jest.mock('@/features/profile/services/profileStorage', () => {
 
 // Mock DateTimePicker
 jest.mock('@react-native-community/datetimepicker', () => {
-  const MockReact = require('react');
-  const { View } = require('react-native');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     __esModule: true,
     default: ({

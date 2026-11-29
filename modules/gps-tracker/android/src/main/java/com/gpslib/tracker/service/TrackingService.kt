@@ -109,7 +109,14 @@ class TrackingService : Service() {
             }
             ACTION_RESUME -> {
                 eventLogger?.log("service.start_command", mapOf("action" to "resume"))
-                resumeRecording(trigger = "notification")
+                try {
+                    resumeRecording(trigger = "notification")
+                } catch (error: Exception) {
+                    eventLogger?.log(
+                        "session.resume_failed",
+                        mapOf("errorClass" to error.javaClass.simpleName, "message" to error.message)
+                    )
+                }
                 return START_STICKY
             }
             ACTION_STOP -> {
@@ -122,7 +129,7 @@ class TrackingService : Service() {
         if (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED) {
             eventLogger?.log(
                 "service.start_command",
-                mapOf("intentNull" to (intent == null), "phase" to phase.wireName)
+                mapOf("intentNull" to (intent == null), "phase" to phase.toWireValue())
             )
             startForegroundNotification(notificationTitle(), notificationContent())
             return START_STICKY
@@ -204,9 +211,29 @@ class TrackingService : Service() {
         )
 
         TrackingSession.begin(meta)
-        acquireWakeLock()
-        startAltitude(options.capture)
-        startProvider(options.capture)
+        try {
+            acquireWakeLock()
+            startAltitude(options.capture)
+            startProvider(options.capture)
+        } catch (error: Exception) {
+            eventLogger?.log(
+                "session.start_failed",
+                mapOf("errorClass" to error.javaClass.simpleName, "message" to error.message)
+            )
+            gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
+            stopProvider()
+            stopAltitude()
+            releaseWakeLock()
+            writer?.close()
+            writer = null
+            eventLogger?.close()
+            eventLogger = null
+            storage.discard(sessionId)
+            TrackingSession.clear()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            throw error
+        }
         updateNotification()
 
         return meta
@@ -248,9 +275,20 @@ class TrackingService : Service() {
         }
 
         TrackingSession.setPhase(RecordingPhase.RECORDING)
-        acquireWakeLock()
-        startAltitude(meta.capture)
-        startProvider(meta.capture)
+        try {
+            acquireWakeLock()
+            startAltitude(meta.capture)
+            startProvider(meta.capture)
+        } catch (error: Exception) {
+            stopProvider()
+            stopAltitude()
+            releaseWakeLock()
+            meta.pauses.lastOrNull()?.endUtcMs = null
+            TrackingSession.setPhase(RecordingPhase.PAUSED)
+            storage.writeMeta(meta)
+            updateNotification()
+            throw error
+        }
         gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
         gpsCheckHandler.postDelayed(gpsCheckRunnable, GPS_CHECK_INTERVAL_MS)
         storage.writeMeta(meta)
@@ -496,7 +534,14 @@ class TrackingService : Service() {
                         )
                         // Play Services failed asynchronously; fall back to platform LocationManager.
                         if (TrackingSession.phase == RecordingPhase.RECORDING && provider === fused) {
-                            startAndroidFallbackProvider(capture, reason = "fused_async_failure")
+                            val fallbackStarted =
+                                startAndroidFallbackProvider(capture, reason = "fused_async_failure")
+                            if (!fallbackStarted && TrackingSession.phase == RecordingPhase.RECORDING) {
+                                TrackingSession.updateLiveStats(
+                                    TrackingSession.liveStats.copy(gpsLost = true)
+                                )
+                                stopRecording(trigger = "provider_failure")
+                            }
                         }
                     }
                 )
@@ -521,27 +566,66 @@ class TrackingService : Service() {
                 )
             }
         }
-        startAndroidFallbackProvider(capture, reason = "fused_unavailable")
+        if (!startAndroidFallbackProvider(capture, reason = "fused_unavailable")) {
+            throw LocationUnavailableException()
+        }
     }
 
-    private fun startAndroidFallbackProvider(capture: CaptureOptions, reason: String) {
+    private fun startAndroidFallbackProvider(capture: CaptureOptions, reason: String): Boolean {
         stopProvider()
         val fallback = AndroidLocationProvider(this)
         provider = fallback
+        var isStarting = true
+        var startFailure: Exception? = null
         try {
             fallback.start(
                 options = capture,
-                onLocation = { location -> handleLocation(location) }
+                onLocation = { location -> handleLocation(location) },
+                onFailure = { error ->
+                    eventLogger?.log(
+                        "provider.failure",
+                        mapOf(
+                            "provider" to "android",
+                            "errorClass" to error.javaClass.simpleName,
+                            "message" to error.message
+                        )
+                    )
+                    if (isStarting) {
+                        startFailure = error
+                    } else if (provider === fallback && TrackingSession.phase == RecordingPhase.RECORDING) {
+                        stopProvider()
+                        gpsLost = true
+                        TrackingSession.updateLiveStats(TrackingSession.liveStats.copy(gpsLost = true))
+                        stopRecording(trigger = "provider_failure")
+                    }
+                }
             )
+            isStarting = false
+            if (startFailure != null) {
+                stopProvider()
+                return false
+            }
             eventLogger?.log(
                 "provider.start",
                 mapOf("provider" to "android", "fallback" to true, "reason" to reason)
             )
+            return true
         } catch (error: SecurityException) {
             provider = null
             eventLogger?.log(
                 "provider.failure",
                 mapOf("provider" to "android", "errorClass" to "SecurityException", "message" to error.message)
+            )
+            throw LocationUnavailableException()
+        } catch (error: Exception) {
+            provider = null
+            eventLogger?.log(
+                "provider.failure",
+                mapOf(
+                    "provider" to "android",
+                    "errorClass" to error.javaClass.simpleName,
+                    "message" to error.message
+                )
             )
             throw LocationUnavailableException()
         }
@@ -725,7 +809,7 @@ class TrackingService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         eventLogger?.log(
             "service.task_removed",
-            mapOf("phase" to TrackingSession.phase.wireName, "fixCount" to fixCount)
+            mapOf("phase" to TrackingSession.phase.toWireValue(), "fixCount" to fixCount)
         )
         super.onTaskRemoved(rootIntent)
     }
@@ -736,7 +820,7 @@ class TrackingService : Service() {
             mapOf(
                 "level" to level,
                 "levelName" to trimLevelLabel(level),
-                "phase" to TrackingSession.phase.wireName,
+                "phase" to TrackingSession.phase.toWireValue(),
                 "memory" to DiagnosticsCollector.memorySnapshotJson(this)
             )
         )
@@ -747,7 +831,7 @@ class TrackingService : Service() {
         eventLogger?.log(
             "service.low_memory",
             mapOf(
-                "phase" to TrackingSession.phase.wireName,
+                "phase" to TrackingSession.phase.toWireValue(),
                 "memory" to DiagnosticsCollector.memorySnapshotJson(this)
             )
         )
@@ -758,7 +842,7 @@ class TrackingService : Service() {
         eventLogger?.log(
             "service.destroy",
             mapOf(
-                "phase" to TrackingSession.phase.wireName,
+                "phase" to TrackingSession.phase.toWireValue(),
                 "fixCount" to fixCount,
                 "memory" to DiagnosticsCollector.memorySnapshotJson(this)
             )

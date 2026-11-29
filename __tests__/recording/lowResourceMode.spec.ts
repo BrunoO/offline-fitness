@@ -1,10 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  allowsLiveRecordingProcessing,
   applyLowResourceCaptureOptions,
   loadLowResourceRecordingMode,
   LOW_RESOURCE_GPS_INTERVAL_MS,
   LOW_RESOURCE_MODE_STORAGE_KEY,
-  saveLowResourceRecordingMode
+  saveLowResourceRecordingMode,
+  shouldAttachHeartRateToCapture
 } from '@/features/recording/services/lowResourceMode';
 import { PROFILE_CAPTURE_OPTIONS } from '@/features/recording/services/profiles';
 
@@ -41,5 +43,15 @@ describe('lowResourceMode', () => {
     expect(hikingLow.intervalMs).toBe(4000);
     expect(hikingLow.useBarometer).toBe(false);
     expect(hikingLow.lowPowerMode).toBe(true);
+  });
+
+  it('keeps rehydrated low-resource sessions out of live processing unless heart rate is connected', () => {
+    const regularCapture = PROFILE_CAPTURE_OPTIONS.running;
+    const lowResourceCapture = applyLowResourceCaptureOptions(regularCapture, true);
+
+    expect(allowsLiveRecordingProcessing(regularCapture)).toBe(true);
+    expect(allowsLiveRecordingProcessing(lowResourceCapture)).toBe(false);
+    expect(shouldAttachHeartRateToCapture(lowResourceCapture, false)).toBe(false);
+    expect(shouldAttachHeartRateToCapture(lowResourceCapture, true)).toBe(true);
   });
 });

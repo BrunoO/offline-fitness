@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { type ReactNode } from 'react';
 import { render, fireEvent } from '@testing-library/react-native';
 import { ActivityListItem } from '@/features/activities/components/ActivityListItem';
 import { makeTestActivity } from '../helpers/testActivities';
@@ -21,16 +21,15 @@ jest.mock('@expo/vector-icons', () => ({
 }));
 
 jest.mock('react-native-reanimated', () => {
-  const React = require('react');
-  const { View } = require('react-native');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return {
     __esModule: true,
     default: {
       View
     },
     useSharedValue: (val: number) => ({ value: val, get: () => val }),
-    useDerivedValue: (fn: () => any) => ({ value: fn() }),
-    useAnimatedStyle: (fn: () => any) => fn(),
+    useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
+    useAnimatedStyle: (fn: () => unknown) => fn(),
     interpolate: (_val: number, _inRange: number[], outRange: number[]) => outRange[0],
     withSpring: (val: number) => val
   };
@@ -38,14 +37,22 @@ jest.mock('react-native-reanimated', () => {
 
 // Mock ReanimatedSwipeable to render both children and right actions
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
-  const React = require('react');
-  const { View } = require('react-native');
-  return React.forwardRef(({ children, renderRightActions }: any, _ref: any) => (
-    <View testID="mock-swipeable">
-      {children}
-      {renderRightActions ? renderRightActions() : null}
-    </View>
-  ));
+  const ReactModule = jest.requireActual<typeof import('react')>('react');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  interface MockSwipeableProps {
+    children?: ReactNode;
+    renderRightActions?: () => ReactNode;
+  }
+  const MockSwipeable = ReactModule.forwardRef<unknown, MockSwipeableProps>(
+    ({ children, renderRightActions }, _ref) => (
+      <View testID="mock-swipeable">
+        {children}
+        {renderRightActions ? renderRightActions() : null}
+      </View>
+    )
+  );
+  MockSwipeable.displayName = 'MockSwipeable';
+  return MockSwipeable;
 });
 
 describe('ActivityListItem', () => {
