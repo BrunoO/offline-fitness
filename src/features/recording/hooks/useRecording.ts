@@ -391,12 +391,20 @@ export function useRecording(): UseRecordingResult {
         const isCurrentlyMoving = update.speedMps != null && update.speedMps >= stationaryThreshold;
         const liveSpeedMps = isCurrentlyMoving ? update.speedMps : 0;
 
-        movingTimeSecRef.current = updateMovingTime(
-          lastFixTimestampMsRef.current,
-          update.t,
-          isCurrentlyMoving,
-          movingTimeSecRef.current
-        );
+        if (
+          typeof update.movingTimeSec === 'number' &&
+          Number.isFinite(update.movingTimeSec) &&
+          update.movingTimeSec > movingTimeSecRef.current
+        ) {
+          movingTimeSecRef.current = update.movingTimeSec;
+        } else {
+          movingTimeSecRef.current = updateMovingTime(
+            lastFixTimestampMsRef.current,
+            update.t,
+            isCurrentlyMoving,
+            movingTimeSecRef.current
+          );
+        }
         lastFixTimestampMsRef.current = update.t;
 
         if (isCurrentlyMoving) {
@@ -461,7 +469,7 @@ export function useRecording(): UseRecordingResult {
       try {
         const isLocationAllowed = await requestPermissions();
         if (!isLocationAllowed) {
-          setError('Location permission is required to record.');
+          setError('Precise location permission is required to record.');
           setIsBusy(false);
           return false;
         }
