@@ -690,7 +690,7 @@ export function FlyoverScreen() {
   const [mapType25D, setMapType25D] = useState<MapType>('hybrid');
   const [mapMode3D, setMapMode3D] = useState<Map3DModeType>('HYBRID');
   const [cameraMode, setCameraMode] = useState<FlyoverCameraMode>('follow');
-  const [cameraPreset3D, setCameraPreset3D] = useState<Flyover3DCameraPreset>('drone');
+  const [cameraPreset3D, setCameraPreset3D] = useState<Flyover3DCameraPreset>('helicopter');
   const [isTheaterMode, setIsTheaterMode] = useState(false);
   const [forceCameraTick, setForceCameraTick] = useState(0);
   const [isPlaying3D, setIsPlaying3D] = useState(false);
