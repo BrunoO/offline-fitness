@@ -208,24 +208,24 @@ const navigateToActivityDetails = (
   }
 };
 
-const useKeepAwakeWhileLive = (
-  isLive: boolean,
-  isLowResourceMode: boolean,
-  onNotLive: () => void
-): void => {
+const useKeepAwakeWhileLive = (isLive: boolean, onNotLive: () => void): void => {
   useEffect(() => {
-    if (isLive && !isLowResourceMode) {
+    // Keep the screen (and therefore the app) awake for the whole live
+    // recording, including in low-resource mode: letting the screen sleep
+    // backgrounds the app, which on OEM ROMs such as OPPO/ColorOS is enough
+    // to get the recording process killed even when a partial wake lock is
+    // held. Low-resource mode still throttles UI ticks / GPS to save battery;
+    // it must not give up the foreground.
+    if (isLive) {
       void activateKeepAwakeAsync();
     } else {
-      if (!isLive) {
-        onNotLive();
-      }
+      onNotLive();
       void deactivateKeepAwake();
     }
     return () => {
       void deactivateKeepAwake();
     };
-  }, [isLive, isLowResourceMode, onNotLive]);
+  }, [isLive, onNotLive]);
 };
 
 export interface RecordingScreenProps {
@@ -300,7 +300,7 @@ export function RecordingScreen({
   }, [state.phase]);
 
   const unlockScreen = useCallback(() => setIsScreenLocked(false), []);
-  useKeepAwakeWhileLive(isLive, isLowResourceMode, unlockScreen);
+  useKeepAwakeWhileLive(isLive, unlockScreen);
 
   // Automatically lock screen when a new recording session begins.
   const prevPhaseRef = useRef(state.phase);

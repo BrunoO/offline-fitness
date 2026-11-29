@@ -130,6 +130,8 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Recording keep-awake on OPPO/ColorOS**: kept the screen (and app) awake during live recording even in low-resource mode. Previously low-resource mode deactivated keep-awake, which let the screen sleep and made OPPO/ColorOS more likely to kill the recording process mid-run. Low-resource mode still throttles UI ticks and GPS to save battery; it no longer gives up the foreground.
+
 - **Nov 29 regression review follow-up**: fixed the Android GPS module’s phase serialization build errors; surfaced fallback-provider startup failures and cleaned up failed starts/resumes; restored low-resource behavior from the active session metadata; and made Android 12+ precise-location verification fail closed. Added permission and low-resource regression tests, cleared the repository-wide ESLint errors and warnings, and decomposed lint-heavy helpers without changing their contracts.
 
 - **Android SDK 58 release startup crash fix**: minified release builds crashed before React Native loaded because `react-native-maps` pulls in WorkManager `2.9.1` / Room `2.5.0`, whose Room keep rule does not preserve the no-arg `WorkDatabase_Impl` constructor under R8 full mode. Added the upstream keep rules for `RoomDatabase` and `WorkManager.InputMerger` subclasses via `expo-build-properties` `android.extraProguardRules`, so they survive prebuild and R8 retains the reflectively-created constructors.
