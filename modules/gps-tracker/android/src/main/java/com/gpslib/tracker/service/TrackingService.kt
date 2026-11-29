@@ -5,12 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationManager
 import android.location.OnNmeaMessageListener
+import android.os.BatteryManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -56,6 +59,7 @@ class TrackingService : Service() {
     private var altitudeProcessor: AltitudeProcessor? = null
     private var nmeaListener: OnNmeaMessageListener? = null
     private var writer: FixLogWriter? = null
+    private var eventLogger: SessionEventLogger? = null
 
     private var lastLocation: Location? = null
     private var distanceMeters = 0.0
@@ -64,6 +68,7 @@ class TrackingService : Service() {
     private var lastMetaWriteMs = 0L
     private var lastNotificationMs = 0L
     private var lastFixTimeMs = 0L
+    private var lastHeartbeatMs = 0L
     private var gpsLost = false
 
     private val gpsCheckHandler = Handler(Looper.getMainLooper())
@@ -98,24 +103,40 @@ class TrackingService : Service() {
         // foreground notification.
         when (intent?.action) {
             ACTION_PAUSE -> {
-                pauseRecording()
+                eventLogger?.log("service.start_command", mapOf("action" to "pause"))
+                pauseRecording(trigger = "notification")
                 return START_STICKY
             }
             ACTION_RESUME -> {
-                resumeRecording()
+                eventLogger?.log("service.start_command", mapOf("action" to "resume"))
+                resumeRecording(trigger = "notification")
                 return START_STICKY
             }
             ACTION_STOP -> {
-                stopRecording()
+                eventLogger?.log("service.start_command", mapOf("action" to "stop"))
+                stopRecording(trigger = "notification")
                 return START_NOT_STICKY
             }
         }
         val phase = TrackingSession.phase
         if (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED) {
+            eventLogger?.log(
+                "service.start_command",
+                mapOf("intentNull" to (intent == null), "phase" to phase.wireName)
+            )
             startForegroundNotification(notificationTitle(), notificationContent())
             return START_STICKY
         }
         if (intent == null) {
+            // Android restarted the service after a kill with no active in-memory session;
+            // append a restart breadcrumb to the last active session on disk if one exists.
+            storage.activeSessionId()?.let { lastId ->
+                SessionEventLogger(storage.eventsFile(lastId)).also {
+                    it.open()
+                    it.log("service.restarted_after_kill", mapOf("memory" to DiagnosticsCollector.memorySnapshotJson(this)))
+                    it.close()
+                }
+            }
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -152,6 +173,8 @@ class TrackingService : Service() {
         storage.setActiveSession(sessionId)
 
         writer = FixLogWriter(storage.fixesFile(sessionId)).also { it.open() }
+        eventLogger?.close()
+        eventLogger = SessionEventLogger(storage.eventsFile(sessionId)).also { it.open() }
         lastLocation = null
         distanceMeters = 0.0
         movingTimeMs = 0L
@@ -159,9 +182,25 @@ class TrackingService : Service() {
         lastMetaWriteMs = startedAtMs
         lastNotificationMs = startedAtMs
         lastFixTimeMs = startedAtMs
+        lastHeartbeatMs = startedAtMs
         gpsLost = false
         gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
         gpsCheckHandler.postDelayed(gpsCheckRunnable, GPS_CHECK_INTERVAL_MS)
+
+        eventLogger?.log(
+            "session.start",
+            mapOf(
+                "sessionId" to sessionId,
+                "profile" to options.profile,
+                "intervalMs" to options.capture.intervalMs,
+                "minDistanceM" to options.capture.minDistanceMeters,
+                "accuracyCeilingM" to options.capture.accuracyCeilingMeters,
+                "useBarometer" to options.capture.useBarometer,
+                "isIgnoringBatteryOptimizations" to isIgnoringBatteryOptimizations(),
+                "isPowerSaveMode" to isPowerSaveMode(),
+                "memory" to DiagnosticsCollector.memorySnapshotJson(this)
+            )
+        )
 
         TrackingSession.begin(meta)
         acquireWakeLock()
@@ -172,7 +211,7 @@ class TrackingService : Service() {
         return meta
     }
 
-    fun pauseRecording() {
+    fun pauseRecording(trigger: String = "ui") {
         if (TrackingSession.phase != RecordingPhase.RECORDING) {
             return
         }
@@ -186,12 +225,16 @@ class TrackingService : Service() {
         gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
         writer?.flush()
         storage.writeMeta(meta)
+        eventLogger?.log(
+            "session.pause",
+            mapOf("trigger" to trigger, "fixCount" to fixCount, "distanceMeters" to distanceMeters)
+        )
 
         TrackingSession.setPhase(RecordingPhase.PAUSED)
         updateNotification()
     }
 
-    fun resumeRecording() {
+    fun resumeRecording(trigger: String = "ui") {
         if (TrackingSession.phase != RecordingPhase.PAUSED) {
             return
         }
@@ -210,10 +253,11 @@ class TrackingService : Service() {
         gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
         gpsCheckHandler.postDelayed(gpsCheckRunnable, GPS_CHECK_INTERVAL_MS)
         storage.writeMeta(meta)
+        eventLogger?.log("session.resume", mapOf("trigger" to trigger, "fixCount" to fixCount))
         updateNotification()
     }
 
-    fun stopRecording(): RecordingSummary {
+    fun stopRecording(trigger: String = "ui"): RecordingSummary {
         val meta = TrackingSession.meta
         val now = System.currentTimeMillis()
 
@@ -223,6 +267,18 @@ class TrackingService : Service() {
         gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
         writer?.close()
         writer = null
+
+        eventLogger?.log(
+            "session.stop",
+            mapOf(
+                "trigger" to trigger,
+                "fixCount" to fixCount,
+                "distanceMeters" to distanceMeters,
+                "memory" to DiagnosticsCollector.memorySnapshotJson(this)
+            )
+        )
+        eventLogger?.close()
+        eventLogger = null
 
         if (meta != null) {
             meta.pauses.lastOrNull()?.let { pause ->
@@ -266,6 +322,7 @@ class TrackingService : Service() {
         lastFixTimeMs = now
         if (gpsLost) {
             gpsLost = false
+            eventLogger?.log("gps.recovered", mapOf("fixCount" to fixCount))
             updateNotification()
         }
         val fixTime = if (location.time > 0) location.time else now
@@ -417,25 +474,46 @@ class TrackingService : Service() {
                 fused.start(
                     options = capture,
                     onLocation = { location -> handleLocation(location) },
-                    onFailure = {
+                    onFailure = { error ->
+                        eventLogger?.log(
+                            "provider.failure",
+                            mapOf(
+                                "provider" to "fused",
+                                "errorClass" to error.javaClass.simpleName,
+                                "message" to error.message
+                            )
+                        )
                         // Play Services failed asynchronously; fall back to platform LocationManager.
                         if (TrackingSession.phase == RecordingPhase.RECORDING && provider === fused) {
-                            startAndroidFallbackProvider(capture)
+                            startAndroidFallbackProvider(capture, reason = "fused_async_failure")
                         }
                     }
                 )
+                eventLogger?.log("provider.start", mapOf("provider" to "fused", "fallback" to false))
                 return
             } catch (error: SecurityException) {
                 provider = null
+                eventLogger?.log(
+                    "provider.failure",
+                    mapOf("provider" to "fused", "errorClass" to "SecurityException", "message" to error.message)
+                )
                 throw LocationUnavailableException()
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 provider = null
+                eventLogger?.log(
+                    "provider.failure",
+                    mapOf(
+                        "provider" to "fused",
+                        "errorClass" to error.javaClass.simpleName,
+                        "message" to error.message
+                    )
+                )
             }
         }
-        startAndroidFallbackProvider(capture)
+        startAndroidFallbackProvider(capture, reason = "fused_unavailable")
     }
 
-    private fun startAndroidFallbackProvider(capture: CaptureOptions) {
+    private fun startAndroidFallbackProvider(capture: CaptureOptions, reason: String) {
         stopProvider()
         val fallback = AndroidLocationProvider(this)
         provider = fallback
@@ -444,8 +522,16 @@ class TrackingService : Service() {
                 options = capture,
                 onLocation = { location -> handleLocation(location) }
             )
+            eventLogger?.log(
+                "provider.start",
+                mapOf("provider" to "android", "fallback" to true, "reason" to reason)
+            )
         } catch (error: SecurityException) {
             provider = null
+            eventLogger?.log(
+                "provider.failure",
+                mapOf("provider" to "android", "errorClass" to "SecurityException", "message" to error.message)
+            )
             throw LocationUnavailableException()
         }
     }
@@ -622,7 +708,49 @@ class TrackingService : Service() {
         TrackingSession.clear()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        eventLogger?.log(
+            "service.task_removed",
+            mapOf("phase" to TrackingSession.phase.wireName, "fixCount" to fixCount)
+        )
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        eventLogger?.log(
+            "service.trim_memory",
+            mapOf(
+                "level" to level,
+                "levelName" to trimLevelLabel(level),
+                "phase" to TrackingSession.phase.wireName,
+                "memory" to DiagnosticsCollector.memorySnapshotJson(this)
+            )
+        )
+        super.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        eventLogger?.log(
+            "service.low_memory",
+            mapOf(
+                "phase" to TrackingSession.phase.wireName,
+                "memory" to DiagnosticsCollector.memorySnapshotJson(this)
+            )
+        )
+        super.onLowMemory()
+    }
+
     override fun onDestroy() {
+        eventLogger?.log(
+            "service.destroy",
+            mapOf(
+                "phase" to TrackingSession.phase.wireName,
+                "fixCount" to fixCount,
+                "memory" to DiagnosticsCollector.memorySnapshotJson(this)
+            )
+        )
+        eventLogger?.close()
+        eventLogger = null
         gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
         releaseWakeLock()
         stopProvider()
@@ -639,6 +767,10 @@ class TrackingService : Service() {
         val now = System.currentTimeMillis()
         if (now - lastFixTimeMs > GPS_LOST_THRESHOLD_MS && !gpsLost) {
             gpsLost = true
+            eventLogger?.log(
+                "gps.lost",
+                mapOf("sinceLastFixMs" to (now - lastFixTimeMs), "fixCount" to fixCount)
+            )
             updateNotification()
             TrackingSession.updateLiveStats(TrackingSession.liveStats.copy(gpsLost = true))
             val last = lastLocation
@@ -659,6 +791,65 @@ class TrackingService : Service() {
                 )
             }
         }
+        if (now - lastHeartbeatMs >= HEARTBEAT_INTERVAL_MS) {
+            lastHeartbeatMs = now
+            logHeartbeat()
+        }
+    }
+
+    private fun logHeartbeat() {
+        val battery = batterySnapshot()
+        eventLogger?.log(
+            "heartbeat",
+            mapOf(
+                "fixCount" to fixCount,
+                "distanceMeters" to distanceMeters,
+                "gpsLost" to gpsLost,
+                "batteryPct" to battery.first,
+                "isCharging" to battery.second,
+                "isPowerSaveMode" to isPowerSaveMode(),
+                "memory" to DiagnosticsCollector.memorySnapshotJson(this)
+            )
+        )
+    }
+
+    private fun batterySnapshot(): Pair<Int?, Boolean?> {
+        return runCatching {
+            val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?: return@runCatching Pair(null, null)
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val pct = if (level >= 0 && scale > 0) (level * 100) / scale else null
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            Pair(pct, charging)
+        }.getOrElse { Pair(null, null) }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return false
+        }
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun isPowerSaveMode(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isPowerSaveMode
+    }
+
+    @Suppress("DEPRECATION")
+    private fun trimLevelLabel(level: Int): String = when (level) {
+        ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> "RUNNING_MODERATE"
+        ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> "RUNNING_LOW"
+        ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> "RUNNING_CRITICAL"
+        ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> "UI_HIDDEN"
+        ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> "BACKGROUND"
+        ComponentCallbacks2.TRIM_MEMORY_MODERATE -> "MODERATE"
+        ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> "COMPLETE"
+        else -> "LEVEL_$level"
     }
 
     companion object {
@@ -682,6 +873,7 @@ class TrackingService : Service() {
         private const val NOTIFICATION_INTERVAL_MS = 5000L
         private const val GPS_CHECK_INTERVAL_MS = 5000L
         private const val GPS_LOST_THRESHOLD_MS = 10_000L
+        private const val HEARTBEAT_INTERVAL_MS = 60_000L
         private const val MAX_MOVING_STEP_MS = 5_000L
         private const val WAKELOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
 

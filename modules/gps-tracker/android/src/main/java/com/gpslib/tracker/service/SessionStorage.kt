@@ -30,6 +30,8 @@ class SessionStorage(private val context: Context) {
 
     fun fixesFile(sessionId: String): File = File(sessionDir(sessionId), FIXES_FILE_NAME)
 
+    fun eventsFile(sessionId: String): File = File(sessionDir(sessionId), EVENTS_FILE_NAME)
+
     fun logUri(sessionId: String): String = "file://${fixesFile(sessionId).absolutePath}"
 
     fun createSession(sessionId: String): File {
@@ -187,6 +189,7 @@ class SessionStorage(private val context: Context) {
         const val RECORDING_DIR_NAME = "recording"
         const val META_FILE_NAME = "meta.json"
         const val FIXES_FILE_NAME = "fixes.jsonl"
+        const val EVENTS_FILE_NAME = "events.jsonl"
         const val LIBRARY_VERSION = "0.1.0"
 
         private const val PREFS_NAME = "gps_tracker_session"

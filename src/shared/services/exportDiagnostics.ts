@@ -12,6 +12,7 @@ import type {
   RecordingMeta
 } from '../../../modules/gps-tracker/src';
 import { listLocalCrashFiles } from './crashReporter';
+import { readPersistedLogs } from './persistentLogger';
 import { LogLevel, simpleLogger } from './SimpleLogger';
 
 const DIAGNOSTICS_ZIP_PATTERN = /^offline_fitness_diagnostics_\d{8}_\d{6}\.zip$/;
@@ -217,13 +218,19 @@ export async function exportDiagnosticBundle(): Promise<DiagnosticBundleSummary>
   const warnings: string[] = [];
   const zip = new JSZip();
 
-  const [{ device, capabilities }, exitReasons, crashReportCount, includedSessionIds] =
-    await Promise.all([
-      collectDeviceInfo(warnings),
-      collectExitReasons(warnings),
-      addCrashReportsToZip(zip, warnings),
-      addRecentSessionsToZip(zip, warnings)
-    ]);
+  const [
+    { device, capabilities },
+    exitReasons,
+    crashReportCount,
+    includedSessionIds,
+    persistedLogs
+  ] = await Promise.all([
+    collectDeviceInfo(warnings),
+    collectExitReasons(warnings),
+    addCrashReportsToZip(zip, warnings),
+    addRecentSessionsToZip(zip, warnings),
+    readPersistedLogs()
+  ]);
 
   const now = new Date();
   const summary: DiagnosticBundleSummary = {
@@ -242,6 +249,12 @@ export async function exportDiagnosticBundle(): Promise<DiagnosticBundleSummary>
   zip.file('device.json', JSON.stringify({ device, capabilities }, null, 2));
   zip.file('exit-reasons.json', JSON.stringify(exitReasons, null, 2));
   zip.file('js-logs.txt', formatInMemoryLogs());
+  if (persistedLogs.current !== null) {
+    zip.file('js-log.jsonl', persistedLogs.current);
+  }
+  if (persistedLogs.previous !== null) {
+    zip.file('js-log.prev.jsonl', persistedLogs.previous);
+  }
 
   const fileName = `offline_fitness_diagnostics_${formatZipTimestamp(now)}.zip`;
   const zipFile = new File(Paths.document, fileName);

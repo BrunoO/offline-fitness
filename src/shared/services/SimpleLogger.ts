@@ -62,6 +62,8 @@ function serialiseLogArguments(values: unknown[]): string {
   }
 }
 
+export type LogSink = (entry: LogEntry) => void;
+
 /**
  * A simple logger class.
  */
@@ -69,6 +71,15 @@ class Logger {
   logs: LogEntry[] = [];
   private creationDate: Date = new Date();
   private previousEntryDate: Date = this.creationDate;
+  private sink: LogSink | null = null;
+
+  /**
+   * Registers an optional sink invoked for every log entry (e.g. rolling file
+   * persistence). Kept injected so SimpleLogger stays free of platform imports.
+   */
+  setSink(sink: LogSink | null): void {
+    this.sink = sink;
+  }
 
   /**
    * Clears all logs.
@@ -92,13 +103,22 @@ class Logger {
 
     const text = serialiseLogArguments(data);
 
-    this.logs.push({
+    const entry: LogEntry = {
       timeDelta: delta,
       timeDiff: diff,
       text,
       level,
       date: now
-    });
+    };
+    this.logs.push(entry);
+
+    if (this.sink !== null) {
+      try {
+        this.sink(entry);
+      } catch {
+        // Persistence failures must never break logging or throw into callers.
+      }
+    }
   }
 
   /**

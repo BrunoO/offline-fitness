@@ -21,6 +21,11 @@ export {
 export { exportData } from './services/exportData';
 export { exportDiagnosticBundle } from './services/exportDiagnostics';
 export type { DiagnosticBundleSummary } from './services/exportDiagnostics';
+export {
+  clearPersistedLogs,
+  installPersistentLogger,
+  readPersistedLogs
+} from './services/persistentLogger';
 export { simpleLogger } from './services/SimpleLogger';
 export * from './services/storage';
 export {

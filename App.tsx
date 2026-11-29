@@ -16,6 +16,7 @@ import { SettingsProvider } from '@/features/stats';
 import {
   AppErrorBoundary,
   installGlobalJsErrorHandler,
+  installPersistentLogger,
   RootStackParamList,
   simpleLogger
 } from '@/shared';
@@ -31,7 +32,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { scheduleOnRN } from 'react-native-worklets';
 import { RootStackNavigator } from './src/navigation/RootStackNavigator';
 
-// Persist uncaught JS crashes to disk before delegating to the default handler.
+// Persist rolling JS logs and uncaught JS crashes to disk before startup work runs.
+installPersistentLogger();
 installGlobalJsErrorHandler();
 
 // Keep the splash screen visible while we fetch resources
