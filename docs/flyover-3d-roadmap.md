@@ -54,6 +54,11 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
 - [ ] **3D glTF/GLB Avatar (`GoogleMap3D.addModel`)** *(blocked on SDK)*
   - Render a 3D cyclist/runner/hiker model at the leading edge once `play-services-maps3d` supports smooth in-place position/heading updates without fade remanence.
 
+- [ ] **Preserve user zoom/altitude across pause & resume (pinch-to-zoom)**
+  - When the user pinches (or otherwise interacts) with the 3D view mid-flight, capture the resulting camera range/altitude/tilt and treat it as the new baseline.
+  - On resume (play), continue from the current progress but keep the user's desired altitude/range instead of snapping back to the preset `cameraRange`/`cameraTilt`.
+  - Requires native camera-change events (currently not exposed) plus JS state to store the user override and clear it on preset change / new flyover.
+
 ---
 
 ## Google Maps Elevation API Ideas
