@@ -29,15 +29,11 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.lang.ref.WeakReference
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 data class TrackPoint(
   val latitude: Double,
@@ -87,7 +83,6 @@ class GoogleMap3DContainer(
   private var isStarted = false
   private var isResumed = false
   private var isDestroyed = false
-  private var hasRequestedMapAsync = false
 
   // Track & polyline state
   private var pendingCoordinates: List<TrackPoint>? = null
@@ -137,39 +132,75 @@ class GoogleMap3DContainer(
   }
 
   init {
-    // Enforce Google Maps 3D single-instance rule before creating a new Map3DView.
+    // Enforce Google Maps 3D single-instance rule.
     releaseExistingActiveInstance(except = this)
     activeInstance = this
 
     val hostContext = appContext.currentActivity ?: context
 
-    // Always create a fresh Map3DView. The shared view reuse approach was
-    // abandoned because getMap3DViewAsync only fires once per view instance,
-    // and reusing caused "child already has a parent" crashes.
-    // Remove ALL existing child views to prevent "child already has a parent"
-    // crashes when React Native recycles this container instance.
-    removeAllViews()
-    map3DView = null
+    // Reuse the shared Map3DView if available. onCreate must only be called
+    // ONCE per view instance — calling it twice crashes with
+    // "child already has a parent" in the Google Play Services delegate.
+    val existingSharedView = sharedMap3DView
+    val canReuse = existingSharedView != null && isReusableSharedView(hostContext)
+    if (existingSharedView != null && !canReuse) {
+      disposeSharedMapView()
+    }
 
-    // Create a fresh Map3DView.
-    val view = Map3DView(hostContext, Map3DMode.HYBRID)
-    view.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-    addView(view)
-    map3DView = view
+    val reusableView = if (canReuse) sharedMap3DView else null
+    if (reusableView != null) {
+      // Reuse: detach from old parent, clear any recycled children, re-add, and reuse
+      // the live GoogleMap3D handle without calling onCreate again (zzbb.onCreate crashes
+      // with "child already has a parent" if called on a 2nd Map3DView in the same process).
+      removeAllViews()
+      detachFromParent(reusableView)
+      reusableView.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+      addView(reusableView)
+      map3DView = reusableView
 
-    try {
-      view.onCreate(null)
-      view.getMap3DViewAsync(this)
-    } catch (e: Exception) {
-      Log.e(TAG, "Failed to initialize Map3DView", e)
-      emitMapError(e.message ?: "Failed to initialize Map3DView")
+      val existingMap = sharedGoogleMap3D
+      if (existingMap != null && sharedViewIsRunning) {
+        // Shared view was kept running on detach; sync container lifecycle state.
+        isStarted = true
+        isResumed = true
+        onMap3DViewReady(existingMap)
+      } else {
+        // Shared view was stopped (e.g. host paused while detached) or never bound;
+        // resume before requesting the handle.
+        startAndResumeMap()
+        try {
+          reusableView.getMap3DViewAsync(this)
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to bind reused Map3DView", e)
+          emitMapError(e.message ?: "Failed to bind Map3DView")
+        }
+      }
+    } else {
+      // Create fresh view — onCreate is called only once per Activity lifecycle.
+      removeAllViews()
+      map3DView = null
+
+      val view = Map3DView(hostContext, Map3DMode.HYBRID)
+      view.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+      addView(view)
+      map3DView = view
+      sharedMap3DView = view
+      sharedHostActivity = (hostContext as? Activity)?.let { WeakReference(it) }
+      reactContext?.let { ensureSharedLifecycleListener(it) }
+
+      try {
+        view.onCreate(null)
+        view.getMap3DViewAsync(this)
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to initialize Map3DView", e)
+        emitMapError(e.message ?: "Failed to initialize Map3DView")
+      }
     }
 
     reactContext?.let { rc ->
       rc.addLifecycleEventListener(this)
       isLifecycleRegistered = true
       if (rc.hasCurrentActivity()) {
-        // Host Activity is already resumed when mounting dynamically.
         startAndResumeMap()
       }
     }
@@ -218,7 +249,12 @@ class GoogleMap3DContainer(
 
   override fun onHostDestroy() {
     mainHandler.post {
-      destroyMapInstance(destroySharedView = true)
+      if (!isDestroyed) {
+        destroyMapInstance(destroySharedView = true)
+      } else {
+        // View was already destroyed; ensure shared view is cleaned up.
+        disposeSharedMapView()
+      }
     }
   }
 
@@ -233,6 +269,9 @@ class GoogleMap3DContainer(
       if (!isResumed) {
         view.onResume()
         isResumed = true
+      }
+      if (sharedMap3DView === view) {
+        sharedViewIsRunning = true
       }
     } catch (e: Exception) {
       Log.w(TAG, "Map3DView start/resume warning", e)
@@ -249,6 +288,9 @@ class GoogleMap3DContainer(
       if (isStarted) {
         view.onStop()
         isStarted = false
+      }
+      if (sharedMap3DView === view) {
+        sharedViewIsRunning = false
       }
     } catch (e: Exception) {
       Log.w(TAG, "Map3DView pause/stop warning", e)
@@ -276,26 +318,45 @@ class GoogleMap3DContainer(
     clearTraveledPolylines()
     clearMilestoneMarkers()
     googleMap3D = null
-    hasRequestedMapAsync = false
 
     val view = map3DView
     map3DView = null
     if (view != null) {
+      val isSharedReuse = !destroySharedView && sharedMap3DView === view
+      val sharedViewWasRunning = isSharedReuse && (isResumed || isStarted)
       try {
-        if (isResumed) {
-          view.onPause()
-          isResumed = false
+        if (sharedViewWasRunning) {
+          // Keep the shared view running across flyover sessions while host is resumed;
+          // calling onPause/onStop invalidates the cached GoogleMap3D handle.
+          // Companion sharedLifecycleListener pauses/stops it if the app backgrounds.
+        } else {
+          if (isResumed) {
+            view.onPause()
+            isResumed = false
+          }
+          if (isStarted) {
+            view.onStop()
+            isStarted = false
+          }
         }
-        if (isStarted) {
-          view.onStop()
-          isStarted = false
+        if (destroySharedView) {
+          view.onDestroy()
+          if (sharedMap3DView === view) {
+            sharedMap3DView = null
+            sharedGoogleMap3D = null
+            sharedHostActivity = null
+            sharedViewIsRunning = false
+            unregisterSharedLifecycleListener()
+          }
+        } else if (isSharedReuse && !sharedViewWasRunning) {
+          // View was stopped (e.g. host paused); drop stale map handle for clean rebind.
+          sharedGoogleMap3D = null
+          sharedViewIsRunning = false
         }
-        view.onDestroy()
       } catch (e: Exception) {
         Log.w(TAG, "Error detaching/destroying Map3DView", e)
       }
-      // Remove from whatever parent currently holds it, not just this container.
-      (view.parent as? ViewGroup)?.removeView(view)
+      detachFromParent(view)
     }
 
     if (activeInstance === this) {
@@ -310,6 +371,7 @@ class GoogleMap3DContainer(
   override fun onMap3DViewReady(googleMap3D: GoogleMap3D) {
     mainHandler.post {
       if (isDestroyed) return@post
+      sharedGoogleMap3D = googleMap3D
       this.googleMap3D = googleMap3D
       googleMap3D.setMapMode(currentMapMode)
 
@@ -569,20 +631,8 @@ class GoogleMap3DContainer(
     return LatLngAltitude(point.latitude, point.longitude, 0.0)
   }
 
-  private fun detectUsableAltitude(points: List<TrackPoint>): Boolean {
-    if (points.size < 2) return false
-    var nonZero = 0
-    var minAlt = Double.POSITIVE_INFINITY
-    var maxAlt = Double.NEGATIVE_INFINITY
-    for (p in points) {
-      if (p.altitude.isFinite() && p.altitude != 0.0) {
-        nonZero++
-        minAlt = min(minAlt, p.altitude)
-        maxAlt = max(maxAlt, p.altitude)
-      }
-    }
-    return nonZero >= points.size * 0.9 && maxAlt - minAlt < MAX_PLAUSIBLE_ALTITUDE_SPAN_METERS
-  }
+  private fun detectUsableAltitude(points: List<TrackPoint>): Boolean =
+    FlyoverMath.detectUsableAltitude(points)
 
   private fun buildPolylineOptions(path: List<LatLngAltitude>): PolylineOptions {
     return PolylineOptions().apply {
@@ -628,20 +678,13 @@ class GoogleMap3DContainer(
     }, CHUNK_REMOVAL_DELAY_MS)
   }
 
-  private fun sanitizePolylinePath(rawPath: List<LatLngAltitude>): List<LatLngAltitude> {
-    if (rawPath.size < 2) return emptyList()
-    val result = ArrayList<LatLngAltitude>(rawPath.size)
-    var lastKept: LatLngAltitude? = null
-    for (pt in rawPath) {
-      if (!pt.latitude.isFinite() || !pt.longitude.isFinite() || !pt.altitude.isFinite()) continue
-      val prev = lastKept
-      if (prev == null || haversineLatLngMeters(prev, pt) >= MIN_POLYLINE_VERTEX_SPACING_METERS) {
-        result.add(pt)
-        lastKept = pt
-      }
-    }
-    return if (result.size >= 2) result else emptyList()
-  }
+  private fun sanitizePolylinePath(rawPath: List<LatLngAltitude>): List<LatLngAltitude> =
+    FlyoverMath.sanitizePolylineVertices(
+      rawPath = rawPath,
+      latOf = { it.latitude },
+      lonOf = { it.longitude },
+      altOf = { it.altitude }
+    )
 
   private fun rebuildTraveledPolylineAtDistance(
     distanceMeters: Double,
@@ -778,6 +821,7 @@ class GoogleMap3DContainer(
     glideEndTilt = renderedTilt
     glideStartTimeNanos = 0L
     isInitialGliding = true
+    clearMilestoneMarkers()
     try {
       // Use clean SATELLITE mode during the orbital dive: shows an uncluttered full Earth
       // and avoids Maps3DDynamite TextEngine/Skia drawGlyphs crashes across global label LODs.
@@ -809,6 +853,7 @@ class GoogleMap3DContainer(
       } catch (e: Exception) {
         Log.w(TAG, "Error restoring map mode after initial glide", e)
       }
+      syncMilestoneMarkers(drawnUpToSegmentIndex)
     }
   }
 
@@ -907,6 +952,7 @@ class GoogleMap3DContainer(
   }
 
   private fun syncMilestoneMarkers(endSourceIndex: Int) {
+    if (isInitialGliding) return
     val map = googleMap3D ?: return
     if (currentTrack.size < 2) return
 
@@ -973,28 +1019,8 @@ class GoogleMap3DContainer(
     }
   }
 
-  private fun findSummitSourceIndex(points: List<TrackPoint>): Int {
-    if (points.size < 3) return -1
-    var maxIndex = -1
-    var maxAlt = Double.NEGATIVE_INFINITY
-    for (i in 1 until points.lastIndex) {
-      val alt = points[i].altitude
-      if (alt.isFinite() && alt > maxAlt) {
-        maxAlt = alt
-        maxIndex = i
-      }
-    }
-    if (maxIndex == -1) return -1
-    val startAlt = points.first().altitude
-    val gainAboveStart = maxAlt - startAlt
-    if (gainAboveStart < MIN_SUMMIT_PROMINENCE_METERS) return -1
-    val distFromStart = haversineMeters(points.first(), points[maxIndex])
-    val distFromFinish = haversineMeters(points.last(), points[maxIndex])
-    if (distFromStart < MIN_SUMMIT_SEPARATION_METERS || distFromFinish < MIN_SUMMIT_SEPARATION_METERS) {
-      return -1
-    }
-    return maxIndex
-  }
+  private fun findSummitSourceIndex(points: List<TrackPoint>): Int =
+    FlyoverMath.findSummitSourceIndex(points)
 
   private fun resumeFlyoverFromCurrentDistance() {
     if (isDestroyed || googleMap3D == null || currentTrack.size < 2) return
@@ -1244,17 +1270,14 @@ class GoogleMap3DContainer(
 
   companion object {
     private const val TAG = "GoogleMap3DContainer"
-    private const val EARTH_RADIUS_METERS = 6_371_000.0
 
     private val DEFAULT_STROKE_COLOR: Int = Color.parseColor("#FC4C02")
     private const val DEFAULT_STROKE_WIDTH = 9.0
     private const val DEFAULT_OUTER_WIDTH_RATIO = 0.25
-    private const val MAX_PLAUSIBLE_ALTITUDE_SPAN_METERS = 6_000.0
     private const val CHUNKS_PER_CONSOLIDATION = 60
     private const val CHUNK_REMOVAL_DELAY_MS = 100L
     private const val CAMERA_ABSOLUTE_OFFSET_METERS = 10.0
     private const val CAMERA_ALTITUDE_SMOOTHING_TAU_SEC = 1.0
-    private const val MIN_POLYLINE_VERTEX_SPACING_METERS = 1.0
     private const val POLYLINE_Z_INDEX = 10
     private const val DEFAULT_SPEED_MULTIPLIER = 1.0
     private const val MIN_SPEED_MULTIPLIER = 0.25
@@ -1302,47 +1325,131 @@ class GoogleMap3DContainer(
     private const val START_MARKER_HEIGHT_METERS = 45.0
     private const val SUMMIT_MARKER_HEIGHT_METERS = 70.0
     private const val FINISH_MARKER_HEIGHT_METERS = 55.0
-    private const val MIN_SUMMIT_PROMINENCE_METERS = 30.0
-    private const val MIN_SUMMIT_SEPARATION_METERS = 100.0
 
     private var activeInstance: GoogleMap3DContainer? = null
+    private var sharedMap3DView: Map3DView? = null
+    private var sharedGoogleMap3D: GoogleMap3D? = null
+    private var sharedHostActivity: WeakReference<Activity>? = null
+    private var sharedViewIsRunning: Boolean = false
+    private var sharedLifecycleContext: WeakReference<ReactContext>? = null
+    private var sharedLifecycleListener: LifecycleEventListener? = null
+    private val sharedMainHandler = Handler(Looper.getMainLooper())
+
+    private fun ensureSharedLifecycleListener(rc: ReactContext) {
+      if (sharedLifecycleListener != null && sharedLifecycleContext?.get() === rc) {
+        return
+      }
+      unregisterSharedLifecycleListener()
+      val listener = object : LifecycleEventListener {
+        override fun onHostResume() {
+          // Active container resumes the view when mounted; detached views stay paused until reused.
+        }
+
+        override fun onHostPause() {
+          sharedMainHandler.post {
+            if (activeInstance != null) return@post
+            val view = sharedMap3DView ?: return@post
+            if (!sharedViewIsRunning) return@post
+            try {
+              view.onPause()
+              view.onStop()
+            } catch (e: Exception) {
+              Log.w(TAG, "Error pausing detached shared Map3DView", e)
+            }
+            sharedViewIsRunning = false
+            sharedGoogleMap3D = null
+          }
+        }
+
+        override fun onHostDestroy() {
+          sharedMainHandler.post {
+            if (activeInstance != null) return@post
+            disposeSharedMapView()
+          }
+        }
+      }
+      rc.addLifecycleEventListener(listener)
+      sharedLifecycleContext = WeakReference(rc)
+      sharedLifecycleListener = listener
+    }
+
+    private fun unregisterSharedLifecycleListener() {
+      val listener = sharedLifecycleListener
+      val rc = sharedLifecycleContext?.get()
+      sharedLifecycleListener = null
+      sharedLifecycleContext = null
+      if (listener != null && rc != null) {
+        try {
+          rc.removeLifecycleEventListener(listener)
+        } catch (e: Exception) {
+          Log.w(TAG, "Error removing shared lifecycle listener", e)
+        }
+      }
+    }
+
+    private fun isReusableSharedView(currentHostContext: Context): Boolean {
+      val viewActivity = sharedHostActivity?.get()
+      val currentActivity = currentHostContext as? Activity
+      if (viewActivity != null && (viewActivity.isDestroyed || viewActivity.isFinishing)) {
+        return false
+      }
+      if (viewActivity != null && currentActivity != null && viewActivity !== currentActivity) {
+        return false
+      }
+      if (currentActivity != null && sharedHostActivity != null && viewActivity == null) {
+        return false
+      }
+      return true
+    }
+
+    private fun disposeSharedMapView() {
+      val view = sharedMap3DView
+      val wasRunning = sharedViewIsRunning
+      sharedMap3DView = null
+      sharedGoogleMap3D = null
+      sharedHostActivity = null
+      sharedViewIsRunning = false
+      unregisterSharedLifecycleListener()
+      if (view != null) {
+        try {
+          if (wasRunning) {
+            view.onPause()
+            view.onStop()
+          }
+          detachFromParent(view)
+          view.onDestroy()
+        } catch (e: Exception) {
+          Log.w(TAG, "Error disposing stale shared Map3DView", e)
+        }
+      }
+    }
+
+    private fun detachFromParent(view: android.view.View) {
+      view.clearAnimation()
+      val parent = view.parent as? ViewGroup ?: return
+      parent.endViewTransition(view)
+      parent.removeView(view)
+      if (view.parent != null) {
+        parent.clearDisappearingChildren()
+      }
+      if (view.parent != null) {
+        Log.w(
+          TAG,
+          "detachFromParent: view still has parent=${view.parent?.javaClass?.name} " +
+            "index=${parent.indexOfChild(view)}"
+        )
+      }
+    }
 
     private fun releaseExistingActiveInstance(except: GoogleMap3DContainer) {
       val existing = activeInstance
       if (existing != null && existing !== except) {
-        existing.destroyMapInstance(destroySharedView = true)
+        existing.destroyMapInstance(destroySharedView = false)
       }
     }
 
-    private fun parseTrackPoints(rawCoordinates: List<Map<String, Any?>>): List<TrackPoint> {
-      val result = ArrayList<TrackPoint>(rawCoordinates.size)
-      var lastKept: TrackPoint? = null
-      for (entry in rawCoordinates) {
-        val lat = (entry["latitude"] as? Number)?.toDouble() ?: continue
-        val lon = (entry["longitude"] as? Number)?.toDouble() ?: continue
-        if (!lat.isFinite() || !lon.isFinite()) continue
-        val alt = (entry["altitude"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
-        val point = TrackPoint(latitude = lat, longitude = lon, altitude = alt)
-        val prev = lastKept
-        if (prev == null || haversineMeters(prev, point) >= 0.5) {
-          result.add(point)
-          lastKept = point
-        }
-      }
-      return result
-    }
-
-    private fun haversineLatLngMeters(a: LatLngAltitude, b: LatLngAltitude): Double {
-      val lat1 = Math.toRadians(a.latitude)
-      val lat2 = Math.toRadians(b.latitude)
-      val dLat = lat2 - lat1
-      val dLon = Math.toRadians(b.longitude - a.longitude)
-      val sinHalfLat = sin(dLat / 2.0)
-      val sinHalfLon = sin(dLon / 2.0)
-      val h = sinHalfLat * sinHalfLat + cos(lat1) * cos(lat2) * sinHalfLon * sinHalfLon
-      val c = 2.0 * atan2(sqrt(h), sqrt(max(0.0, 1.0 - h)))
-      return EARTH_RADIUS_METERS * c
-    }
+    private fun parseTrackPoints(rawCoordinates: List<Map<String, Any?>>): List<TrackPoint> =
+      FlyoverMath.parseTrackPoints(rawCoordinates)
 
     private fun parseColorOrDefault(colorHex: String?, fallback: Int): Int {
       if (colorHex.isNullOrBlank()) return fallback
@@ -1353,34 +1460,16 @@ class GoogleMap3DContainer(
       }
     }
 
-    private fun haversineMeters(a: TrackPoint, b: TrackPoint): Double {
-      val lat1 = Math.toRadians(a.latitude)
-      val lat2 = Math.toRadians(b.latitude)
-      val dLat = lat2 - lat1
-      val dLon = Math.toRadians(b.longitude - a.longitude)
-      val sinHalfLat = sin(dLat / 2.0)
-      val sinHalfLon = sin(dLon / 2.0)
-      val h = sinHalfLat * sinHalfLat + cos(lat1) * cos(lat2) * sinHalfLon * sinHalfLon
-      val c = 2.0 * atan2(sqrt(h), sqrt(max(0.0, 1.0 - h)))
-      return EARTH_RADIUS_METERS * c
-    }
+    private fun haversineMeters(a: TrackPoint, b: TrackPoint): Double =
+      FlyoverMath.haversineMeters(a, b)
 
-    private fun computeBearing(from: TrackPoint, to: TrackPoint): Double {
-      val lat1 = Math.toRadians(from.latitude)
-      val lat2 = Math.toRadians(to.latitude)
-      val dLon = Math.toRadians(to.longitude - from.longitude)
-      val y = sin(dLon) * cos(lat2)
-      val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-      return normalizeBearing(Math.toDegrees(atan2(y, x)))
-    }
+    private fun computeBearing(from: TrackPoint, to: TrackPoint): Double =
+      FlyoverMath.computeBearing(from, to)
 
-    private fun normalizeBearing(degrees: Double): Double {
-      val mod = degrees % 360.0
-      return if (mod < 0.0) mod + 360.0 else mod
-    }
+    private fun normalizeBearing(degrees: Double): Double =
+      FlyoverMath.normalizeBearing(degrees)
 
-    private fun shortestSignedAngularDelta(fromDeg: Double, toDeg: Double): Double {
-      return ((normalizeBearing(toDeg) - normalizeBearing(fromDeg) + 540.0) % 360.0) - 180.0
-    }
+    private fun shortestSignedAngularDelta(fromDeg: Double, toDeg: Double): Double =
+      FlyoverMath.shortestSignedAngularDelta(fromDeg, toDeg)
   }
 }

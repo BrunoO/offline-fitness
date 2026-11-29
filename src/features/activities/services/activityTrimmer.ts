@@ -1,7 +1,7 @@
 import { Activity, ActivityStream, LatLng } from '@/shared/types/types';
 import { calculateBoundingBox, week_of_year } from '@/shared/utils/utils';
 import { isNoGpsActivity } from '@/shared/utils/activityCategories';
-import { haversineDistance } from '@/features/maps';
+import { haversineDistance } from '@/features/maps/services/flyoverInterpolator';
 import { utcToLocalParts } from '@/features/strava-import';
 import { deviceTimezoneLabel } from './manualActivity';
 import type { StreamSet } from '../types/stravaActivityStream.model';

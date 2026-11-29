@@ -230,6 +230,63 @@ checkFileContains(
   'Cycle exception trackComparison'
 );
 
+// 6.5 ONT-ARCH-07: Google Maps 3D Flyover Native Lifecycle & Crash-Safety
+const maps3dModulePath =
+  'modules/google-maps-3d/android/src/main/java/com/offlinefitness/maps3d/GoogleMaps3DModule.kt';
+const maps3dContainerPath =
+  'modules/google-maps-3d/android/src/main/java/com/offlinefitness/maps3d/GoogleMap3DContainer.kt';
+
+checkRegex(
+  maps3dModulePath,
+  /OnViewDestroys[\s\S]*?destroyMapInstance\(\s*destroySharedView\s*=\s*false\s*\)/,
+  'ONT-ARCH-07: OnViewDestroys must preserve sharedMap3DView (destroySharedView = false)'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'private fun detachFromParent(',
+  'ONT-ARCH-07: detachFromParent helper'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'parent.endViewTransition(view)',
+  'ONT-ARCH-07: endViewTransition before removeView'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'parent.clearDisappearingChildren()',
+  'ONT-ARCH-07: clearDisappearingChildren fallback'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'ensureSharedLifecycleListener(',
+  'ONT-ARCH-07: companion LifecycleEventListener for detached sharedMap3DView'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'map.setMapMode(Map3DMode.SATELLITE)',
+  'ONT-ARCH-07: SATELLITE mode during orbital dive (prevents SkiaCanvas::drawGlyphs crash)'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'setAltitudeMode(AltitudeMode.CLAMP_TO_GROUND)',
+  'ONT-ARCH-07: CLAMP_TO_GROUND polyline mode'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'setDrawsOccludedSegments(false)',
+  'ONT-ARCH-07: drawsOccludedSegments disabled on polyline'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'private fun sanitizePolylinePath(',
+  'ONT-ARCH-07: polyline vertex deduplication (prevents bad_optional_access)'
+);
+checkFileContains(
+  maps3dContainerPath,
+  'AltitudeMode.ABSOLUTE',
+  'ONT-ARCH-07: ABSOLUTE camera altitude mode when track altitude is usable'
+);
+
 // 7. ONT-GOV: Security Sandbox & Negative Space Guard
 checkFileContains(
   'src/features/stats/services/GoalService.ts',

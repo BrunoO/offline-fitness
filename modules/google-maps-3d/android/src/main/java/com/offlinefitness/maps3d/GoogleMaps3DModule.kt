@@ -65,7 +65,7 @@ class GoogleMaps3DModule : Module() {
       }
 
       OnViewDestroys { view: GoogleMap3DContainer ->
-        view.destroyMapInstance(destroySharedView = true)
+        view.destroyMapInstance(destroySharedView = false)
       }
     }
   }

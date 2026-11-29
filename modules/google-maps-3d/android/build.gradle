@@ -18,6 +18,7 @@ android {
 dependencies {
   compileOnly 'com.facebook.react:react-android'
   implementation 'com.google.android.gms:play-services-maps3d:16.0.1'
+  testImplementation 'junit:junit:4.13.2'
 }
 
 // play-services-maps3d:16.0.1 ships Kotlin 2.4.0 metadata while Expo SDK 58 builds with Kotlin 2.2.0.

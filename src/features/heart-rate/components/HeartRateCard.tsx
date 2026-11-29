@@ -11,7 +11,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { type ResolvedTheme, useTheme } from '@/theme';
-import { useUserProfile } from '@/features/profile';
+// Direct import avoids require cycle: heart-rate -> profile barrel -> ProfileScreen -> heart-rate
+import { useUserProfile } from '@/features/profile/services/profileStorage';
 import { simpleLogger } from '@/shared';
 import { useHeartRate } from '../hooks/useHeartRate';
 import { useHeartRatePermissions } from '../hooks/useHeartRatePermissions';

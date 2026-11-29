@@ -51,6 +51,12 @@ jobs:
       - name: Import hygiene
         run: npm run check:imports
 
+      - name: Circular dependency guard
+        run: npm run check:circular
+
+      - name: Ontology invariant guard
+        run: npm run check:ontology
+
       - name: Mobile-only guard
         run: npm run check:mobile-only
 
