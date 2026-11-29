@@ -63,7 +63,7 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
 
 ## Google Maps Elevation API Ideas
 
-> **Offline-first guardrails:** Any Elevation API feature must be **strictly opt-in, user-triggered, and cached locally** in the activity's `'OF'` v1 binary stream file so offline viewing, recording, and playback never require network access. Downsample requests to `≤ 512` points per call (1 request covers a full 50 km ride) and preserve/allow reverting to raw recorded altitude.
+> **Offline-first guardrails:** Any Elevation API feature must be **strictly opt-in, user-triggered, and cached locally** in the activity's `'OF'` v1 binary stream file so offline viewing, recording, and playback never require network access. 512 points is the per-request API limit (covers ~50 km at ~100 m spacing); chunk or adaptively sample longer/shorter activities to keep resolution, and preserve/allow reverting to raw recorded altitude.
 
 - [ ] **One-tap "Correct Elevation (DEM)"**
   - Replace noisy GPS altitude (`±15–40 m` drift) or weather-drifted barometric readings with Google's Digital Elevation Model on demand.
@@ -80,4 +80,5 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
 
 - [ ] **Reliable per-segment slope % from DEM elevation**
   - Use DEM elevation (from the Elevation API) combined with distance along the track to compute slope % per segment/climb, smoothed over a small window to suppress DEM noise.
+  - 512 points/request is only the API per-call limit: chunk long activities into multiple requests (or adaptively sample — denser on steep sections, sparser on flats) so short pitches aren't averaged away.
   - More reliable than GPS/barometric-derived slope for climb categorization, color-coded telemetry ribbon, and auto climb callouts; cached locally in the stream file.
