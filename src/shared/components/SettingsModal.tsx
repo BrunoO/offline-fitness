@@ -9,6 +9,8 @@ import {
   removeAllActivities,
   simpleLogger
 } from '@/shared';
+import { listLocalCrashFiles } from '../services/crashReporter';
+import { exportDiagnosticBundle } from '../services/exportDiagnostics';
 import React, { useMemo } from 'react';
 import {
   Alert,
@@ -60,6 +62,8 @@ export function SettingsModal({
   const insets = useSafeAreaInsets();
   const [sessionCount, setSessionCount] = React.useState(0);
   const [storageSize, setStorageSize] = React.useState(0);
+  const [crashReportCount, setCrashReportCount] = React.useState(0);
+  const [isExportingDiagnostics, setIsExportingDiagnostics] = React.useState(false);
   const [isDeleting, setIsDeleting] = React.useState(false);
   const [isIgnoringBattery, setIsIgnoringBattery] = React.useState<boolean | null>(null);
   const [isRequestingBattery, setIsRequestingBattery] = React.useState(false);
@@ -106,10 +110,15 @@ export function SettingsModal({
     if (!visible) return;
     let isMounted = true;
     const load = async () => {
+      const localCrashCount = listLocalCrashFiles().length;
+      if (isMounted) {
+        setCrashReportCount(localCrashCount);
+      }
       try {
         const sessions = await GpsTracker.listSessions();
         const size = await GpsTracker.getStorageSize();
         const caps = await GpsTracker.getCapabilities();
+        const nativeReports = await GpsTracker.listCrashReports().catch(() => []);
         const [audio, haptic, interval] = await Promise.all([
           AsyncStorage.getItem('splitsAudioEnabled'),
           AsyncStorage.getItem('splitsHapticEnabled'),
@@ -118,6 +127,7 @@ export function SettingsModal({
         if (isMounted) {
           setSessionCount(sessions.length);
           setStorageSize(size);
+          setCrashReportCount(Math.max(localCrashCount, nativeReports.length));
           setIsIgnoringBattery(caps.canExemptBattery);
           if (audio !== null) setSplitsAudioEnabled(audio === 'true');
           if (haptic !== null) setSplitsHapticEnabled(haptic === 'true');
@@ -149,6 +159,17 @@ export function SettingsModal({
       // ignore
     }
     setIsDeleting(false);
+  }, []);
+
+  const handleExportDiagnostics = React.useCallback(async () => {
+    setIsExportingDiagnostics(true);
+    try {
+      await exportDiagnosticBundle();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      Alert.alert('Export failed', message);
+    }
+    setIsExportingDiagnostics(false);
   }, []);
 
   const handleRequestBatteryExemption = React.useCallback(async () => {
@@ -295,6 +316,27 @@ export function SettingsModal({
               <Text style={styles.diagnosticsLabel}>Size on disk</Text>
               <Text style={styles.diagnosticsValue}>{formatBytes(storageSize)}</Text>
             </View>
+            <View style={styles.diagnosticsRow}>
+              <Text style={styles.diagnosticsLabel}>Crash reports</Text>
+              <Text style={styles.diagnosticsValue}>{crashReportCount}</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Export diagnostics bundle"
+              disabled={isExportingDiagnostics}
+              onPress={() => {
+                void handleExportDiagnostics();
+              }}
+              style={({ pressed }) => [
+                styles.requestButton,
+                pressed ? styles.requestButtonPressed : null,
+                isExportingDiagnostics ? styles.requestButtonDisabled : null
+              ]}
+            >
+              <Text style={styles.requestButtonLabel}>
+                {isExportingDiagnostics ? 'Exporting…' : 'Export diagnostics (.zip)'}
+              </Text>
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Delete all recording sessions"

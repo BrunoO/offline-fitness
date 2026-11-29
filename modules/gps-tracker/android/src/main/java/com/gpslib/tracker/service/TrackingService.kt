@@ -22,6 +22,7 @@ import androidx.core.app.ServiceCompat
 import com.gpslib.tracker.altitude.AltitudeProcessor
 import com.gpslib.tracker.capture.CaptureOptions
 import com.gpslib.tracker.capture.RecordingOptions
+import com.gpslib.tracker.diagnostics.DiagnosticsCollector
 import com.gpslib.tracker.provider.AndroidLocationProvider
 import com.gpslib.tracker.provider.FusedLocationProvider
 import com.gpslib.tracker.provider.ILocationProvider
@@ -77,6 +78,7 @@ class TrackingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        DiagnosticsCollector.installCrashHandler(this)
         createNotificationChannel()
     }
 

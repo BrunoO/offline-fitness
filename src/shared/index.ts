@@ -2,6 +2,7 @@
 // This file exports all shared utilities and components
 
 // Components
+export { AppErrorBoundary } from './components/AppErrorBoundary';
 export { ChipMultiSelect } from './components/chip-multi-select/ChipMultiSelect';
 export type { ChipMultiSelectProps } from './components/chip-multi-select/ChipMultiSelect';
 export { LogScreen } from './components/LogScreen';
@@ -11,7 +12,15 @@ export { createSheetFrameStyles } from './components/sheetFrame';
 export type { SheetFrameOptions } from './components/sheetFrame';
 
 // Services
+export {
+  clearLocalCrashFiles,
+  installGlobalJsErrorHandler,
+  listLocalCrashFiles,
+  recordJsCrash
+} from './services/crashReporter';
 export { exportData } from './services/exportData';
+export { exportDiagnosticBundle } from './services/exportDiagnostics';
+export type { DiagnosticBundleSummary } from './services/exportDiagnostics';
 export { simpleLogger } from './services/SimpleLogger';
 export * from './services/storage';
 export {

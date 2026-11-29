@@ -13,7 +13,12 @@ import { ProfileHubProvider, useProfileHub } from '@/features/profile';
 import { ProfileHubSheet } from '@/features/profile/components/ProfileHubSheet';
 import { sweepExpiredSessions } from '@/features/recording';
 import { SettingsProvider } from '@/features/stats';
-import { RootStackParamList, simpleLogger } from '@/shared';
+import {
+  AppErrorBoundary,
+  installGlobalJsErrorHandler,
+  RootStackParamList,
+  simpleLogger
+} from '@/shared';
 import { STACK_ROUTES } from '@/constants';
 import { SettingsModal } from '@/shared/components/SettingsModal';
 import { createNavigationTheme, ThemeProvider, useTheme } from '@/theme';
@@ -25,6 +30,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { RootStackNavigator } from './src/navigation/RootStackNavigator';
+
+// Persist uncaught JS crashes to disk before delegating to the default handler.
+installGlobalJsErrorHandler();
 
 // Keep the splash screen visible while we fetch resources
 // (only rejects if the splash was already hidden; startup order makes that impossible)
@@ -146,13 +154,15 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <SettingsProvider>
-          <ActivitiesProvider>
-            <ProfileHubProvider>
-              <AppContent />
-            </ProfileHubProvider>
-          </ActivitiesProvider>
-        </SettingsProvider>
+        <AppErrorBoundary>
+          <SettingsProvider>
+            <ActivitiesProvider>
+              <ProfileHubProvider>
+                <AppContent />
+              </ProfileHubProvider>
+            </ActivitiesProvider>
+          </SettingsProvider>
+        </AppErrorBoundary>
       </ThemeProvider>
     </SafeAreaProvider>
   );

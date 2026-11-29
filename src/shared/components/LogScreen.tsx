@@ -1,3 +1,4 @@
+import { exportDiagnosticBundle } from '../services/exportDiagnostics';
 import { LogEntry, LogLevel, simpleLogger } from '../services/SimpleLogger';
 import { assertNever } from '../utils/assertNever';
 import { ResolvedTheme, useTheme } from '@/theme';
@@ -13,12 +14,24 @@ export function LogScreen(): JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [logs, setLogs] = useState<LogEntry[]>(simpleLogger.logs);
   const [isReversed, setIsReversed] = useState<boolean>(false);
+  const [isExportingDiagnostics, setIsExportingDiagnostics] = useState<boolean>(false);
   const insets = useSafeAreaInsets();
   const themeColors = theme.log;
 
   // Force update function to refresh logs
   const forceUpdate = () => {
     setLogs([...simpleLogger.logs]);
+  };
+
+  const handleExportDiagnostics = async () => {
+    setIsExportingDiagnostics(true);
+    try {
+      await exportDiagnosticBundle();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      Alert.alert('Diagnostics Export Failed', message);
+    }
+    setIsExportingDiagnostics(false);
   };
 
   const getLevelColor = useCallback(
@@ -182,6 +195,17 @@ export function LogScreen(): JSX.Element {
               <Text style={styles.exportButtonText}>Export</Text>
             </TouchableOpacity>
           ) : null}
+          <TouchableOpacity
+            style={[styles.actionButton, styles.exportButton]}
+            disabled={isExportingDiagnostics}
+            onPress={() => {
+              void handleExportDiagnostics();
+            }}
+          >
+            <Text style={styles.exportButtonText}>
+              {isExportingDiagnostics ? 'Exporting…' : 'Diagnostics ZIP'}
+            </Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={[styles.actionButton, styles.clearButton]}
             onPress={handleClearLogs}

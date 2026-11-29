@@ -82,6 +82,35 @@ public class GpsTrackerModule: Module {
     AsyncFunction("discardSession") { (_ sessionId: String) in
       throw RecordingUnavailableException()
     }
+
+    AsyncFunction("getDeviceDiagnostics") { () -> [String: Any] in
+      [
+        "manufacturer": "Apple",
+        "brand": "Apple",
+        "model": "iOS",
+        "device": "iOS",
+        "display": "",
+        "fingerprint": "",
+        "sdkInt": 0,
+        "release": "",
+        "supportedAbis": [] as [String],
+        "isIgnoringBatteryOptimizations": false,
+        "isPowerSaveMode": false,
+        "recordingPhase": "idle"
+      ]
+    }
+
+    AsyncFunction("getExitReasons") { (_ maxCount: Int?) -> [[String: Any]] in
+      []
+    }
+
+    AsyncFunction("listCrashReports") { () -> [[String: Any]] in
+      []
+    }
+
+    AsyncFunction("clearCrashReports") {
+      // No native Android crash reports on iOS.
+    }
   }
 }
 

@@ -23,6 +23,7 @@ import java.util.Locale
 import androidx.core.content.ContextCompat
 import com.gpslib.tracker.capture.CaptureOptions
 import com.gpslib.tracker.capture.RecordingOptions
+import com.gpslib.tracker.diagnostics.DiagnosticsCollector
 import com.gpslib.tracker.service.LiveStats
 import com.gpslib.tracker.service.LocationUpdate
 import com.gpslib.tracker.service.NoSessionException
@@ -83,8 +84,13 @@ class GpsTrackerModule : Module() {
 
         Events(EVENT_STATE_CHANGE, EVENT_LOCATION_UPDATE)
 
+        OnCreate {
+            appContext.reactContext?.let { DiagnosticsCollector.installCrashHandler(it) }
+        }
+
         AsyncFunction("getCapabilities") {
             val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+            DiagnosticsCollector.installCrashHandler(context)
             mapOf(
                 "canRecord" to true,
                 "hasBarometer" to hasBarometer(context),
@@ -92,6 +98,28 @@ class GpsTrackerModule : Module() {
                 "canSpeak" to true,
                 "canVibrate" to hasVibrator(context)
             )
+        }
+
+        AsyncFunction("getDeviceDiagnostics") {
+            val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+            DiagnosticsCollector.installCrashHandler(context)
+            DiagnosticsCollector.getDeviceDiagnostics(context)
+        }
+
+        AsyncFunction("getExitReasons") { maxCount: Int? ->
+            val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+            DiagnosticsCollector.getExitReasons(context, maxCount ?: 10)
+        }
+
+        AsyncFunction("listCrashReports") {
+            val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+            DiagnosticsCollector.listCrashReports(context)
+        }
+
+        AsyncFunction("clearCrashReports") {
+            val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+            DiagnosticsCollector.clearCrashReports(context)
+            null
         }
 
         AsyncFunction("requestIgnoreBatteryOptimization") { promise: Promise ->

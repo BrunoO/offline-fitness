@@ -1,8 +1,11 @@
 import { requireNativeModule } from 'expo-modules-core';
 import type { EventSubscription } from 'expo-modules-core';
 import type {
+  CrashReportFile,
+  DeviceDiagnostics,
   GpsTrackerCapabilities,
   LocationUpdate,
+  ProcessExitReason,
   RecordingMeta,
   RecordingOptions,
   RecordingState,
@@ -11,6 +14,10 @@ import type {
 
 interface GpsTrackerNativeModule {
   getCapabilities(): Promise<GpsTrackerCapabilities>;
+  getDeviceDiagnostics(): Promise<DeviceDiagnostics>;
+  getExitReasons(maxCount?: number): Promise<ProcessExitReason[]>;
+  listCrashReports(): Promise<CrashReportFile[]>;
+  clearCrashReports(): Promise<void>;
   speak(text: string): Promise<void>;
   vibrate(): Promise<void>;
   requestIgnoreBatteryOptimization(): Promise<boolean>;
@@ -49,6 +56,13 @@ const loadNativeModule = (): GpsTrackerNativeModule => {
 
 export const GpsTracker = {
   getCapabilities: (): Promise<GpsTrackerCapabilities> => loadNativeModule().getCapabilities(),
+  getDeviceDiagnostics: (): Promise<DeviceDiagnostics> => loadNativeModule().getDeviceDiagnostics(),
+  getExitReasons: (maxCount?: number): Promise<ProcessExitReason[]> =>
+    maxCount === undefined
+      ? loadNativeModule().getExitReasons()
+      : loadNativeModule().getExitReasons(maxCount),
+  listCrashReports: (): Promise<CrashReportFile[]> => loadNativeModule().listCrashReports(),
+  clearCrashReports: (): Promise<void> => loadNativeModule().clearCrashReports(),
   speak: (text: string): Promise<void> => loadNativeModule().speak(text),
   vibrate: (): Promise<void> => loadNativeModule().vibrate(),
   requestIgnoreBatteryOptimization: (): Promise<boolean> =>

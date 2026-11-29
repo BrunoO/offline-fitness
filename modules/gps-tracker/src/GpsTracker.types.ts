@@ -109,3 +109,55 @@ export interface FixLogEntry {
   accepted: boolean;
   reason?: string | null;
 }
+
+export interface MemorySnapshot {
+  availMemBytes: number | null;
+  totalMemBytes: number | null;
+  thresholdBytes: number | null;
+  lowMemory: boolean | null;
+  nativeHeapAllocatedBytes: number;
+  jvmUsedBytes: number;
+  jvmMaxBytes: number;
+}
+
+export interface DeviceDiagnostics {
+  manufacturer: string;
+  brand: string;
+  model: string;
+  device: string;
+  display: string;
+  fingerprint: string;
+  sdkInt: number;
+  release: string;
+  supportedAbis: string[];
+  appVersionName?: string | null;
+  appVersionCode?: number | null;
+  playServicesVersionName?: string | null;
+  playServicesVersionCode?: number | null;
+  isIgnoringBatteryOptimizations: boolean;
+  isPowerSaveMode: boolean;
+  recordingPhase: string;
+  activeSessionId?: string | null;
+  memory?: MemorySnapshot;
+}
+
+export interface ProcessExitReason {
+  timestampUtcMs: number;
+  pid: number;
+  processName: string;
+  reasonCode: number;
+  reason: string;
+  status: number;
+  importance: number;
+  pssKb: number;
+  rssKb: number;
+  description: string | null;
+  trace: string | null;
+}
+
+export interface CrashReportFile {
+  name: string;
+  uri: string;
+  sizeBytes: number;
+  modifiedUtcMs: number;
+}
