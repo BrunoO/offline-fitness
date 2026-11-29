@@ -18,6 +18,7 @@ import {
   applyLowResourceCaptureOptions,
   allowsLiveRecordingProcessing,
   loadLowResourceRecordingMode,
+  LOW_RESOURCE_MODE_STORAGE_KEY,
   LOW_RESOURCE_UI_THROTTLE_MS,
   shouldAttachHeartRateToCapture
 } from '../services/lowResourceMode';
@@ -30,7 +31,7 @@ import { useRecordingPermissions } from './useRecordingPermissions';
 import { writeStreamFile } from '../services/writeStreamFile';
 import { heartRateService } from '@/features/heart-rate';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 const MODULE_UNAVAILABLE = 'The recording module is not available in this build.';
 
@@ -623,7 +624,37 @@ export function useRecording(): UseRecordingResult {
           return false;
         }
 
-        const lowResource = await loadLowResourceRecordingMode();
+        // Resolve low-resource mode: honor an explicit user preference when one
+        // exists, otherwise auto-detect for this device (older Android or
+        // low memory) and persist the result so the Settings toggle reflects it.
+        let lowResource = await loadLowResourceRecordingMode();
+        try {
+          const stored = await AsyncStorage.getItem(LOW_RESOURCE_MODE_STORAGE_KEY);
+          if (stored === null) {
+            let detected = Platform.OS === 'android' && Number(Platform.Version) <= 29;
+            try {
+              const diag = await GpsTracker.getDeviceDiagnostics();
+              const totalMemBytes = diag?.memory?.totalMemBytes;
+              if (
+                typeof totalMemBytes === 'number' &&
+                totalMemBytes > 0 &&
+                totalMemBytes < 3 * 1024 * 1024 * 1024
+              ) {
+                detected = true;
+              }
+              const sdkInt = diag?.sdkInt;
+              if (typeof sdkInt === 'number' && sdkInt <= 29) {
+                detected = true;
+              }
+            } catch {
+              // Fall back to the platform-version heuristic above.
+            }
+            lowResource = detected;
+            await AsyncStorage.setItem(LOW_RESOURCE_MODE_STORAGE_KEY, String(detected));
+          }
+        } catch {
+          // AsyncStorage failure: keep whatever loadLowResourceRecordingMode returned.
+        }
         isLowResourceModeRef.current = lowResource;
         setIsLowResourceMode(lowResource);
         const capture = applyLowResourceCaptureOptions(

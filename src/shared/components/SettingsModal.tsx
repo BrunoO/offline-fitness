@@ -134,7 +134,30 @@ export function SettingsModal({
           if (audio !== null) setSplitsAudioEnabled(audio === 'true');
           if (haptic !== null) setSplitsHapticEnabled(haptic === 'true');
           if (interval !== null) setSplitsInterval(Number.parseInt(interval, 10) || 1000);
-          if (lowResource !== null) setLowResourceMode(lowResource === 'true');
+          if (lowResource !== null) {
+            setLowResourceMode(lowResource === 'true');
+          } else {
+            // Auto-detect for this device when the user has never set it.
+            let detected = Platform.OS === 'android' && Number(Platform.Version) <= 29;
+            try {
+              const diag = await GpsTracker.getDeviceDiagnostics();
+              const totalMemBytes = diag?.memory?.totalMemBytes;
+              if (
+                typeof totalMemBytes === 'number' &&
+                totalMemBytes > 0 &&
+                totalMemBytes < 3 * 1024 * 1024 * 1024
+              ) {
+                detected = true;
+              }
+              if (typeof diag?.sdkInt === 'number' && diag.sdkInt <= 29) {
+                detected = true;
+              }
+            } catch {
+              // Keep the platform-version heuristic.
+            }
+            setLowResourceMode(detected);
+            void AsyncStorage.setItem('recordingLowResourceMode', String(detected));
+          }
         }
       } catch (_cause) {
         // The module may be unavailable (iOS stub, stale dev client).
