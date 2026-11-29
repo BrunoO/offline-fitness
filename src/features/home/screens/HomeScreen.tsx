@@ -292,6 +292,18 @@ export function HomeScreen({ navigation }: Readonly<HomeScreenProps>): React.JSX
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const insets = useSafeAreaInsets();
+  const [isFocused, setIsFocused] = useState(true);
+  useEffect(() => {
+    if (typeof navigation?.addListener !== 'function') {
+      return;
+    }
+    const unsubFocus = navigation.addListener('focus', () => setIsFocused(true));
+    const unsubBlur = navigation.addListener('blur', () => setIsFocused(false));
+    return () => {
+      unsubFocus();
+      unsubBlur();
+    };
+  }, [navigation]);
   const {
     globalActivities,
     fetchingData,
@@ -710,6 +722,7 @@ export function HomeScreen({ navigation }: Readonly<HomeScreenProps>): React.JSX
           activityId={selectedActivity?.id}
           activityTitle={selectedActivity?.name ?? 'Recent Activity'}
           activityType={selectedActivity?.type}
+          isScreenFocused={isFocused}
           styles={styles}
         />
 

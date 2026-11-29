@@ -11,6 +11,7 @@ export type HomeActivityMapProps = {
   activityId?: string;
   activityTitle: string;
   activityType?: string;
+  isScreenFocused?: boolean;
   styles: ReturnType<typeof createStyles>;
 };
 
@@ -21,6 +22,7 @@ export function HomeActivityMapSection({
   activityId,
   activityTitle,
   activityType,
+  isScreenFocused = true,
   styles
 }: Readonly<HomeActivityMapProps>) {
   return (
@@ -34,7 +36,7 @@ export function HomeActivityMapSection({
             <Text style={styles.loadingText}>Loading map...</Text>
           </View>
         ) : null}
-        {!isLoading && stream ? (
+        {!isLoading && stream && isScreenFocused ? (
           <MiniMapComponent
             key={mapRefreshKey}
             stream={stream}

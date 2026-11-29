@@ -11,7 +11,7 @@ import {
 } from '@/features/activities';
 import { ProfileHubProvider, useProfileHub } from '@/features/profile';
 import { ProfileHubSheet } from '@/features/profile/components/ProfileHubSheet';
-import { sweepExpiredSessions } from '@/features/recording';
+import { GpsTracker, sweepExpiredSessions } from '@/features/recording';
 import { SettingsProvider } from '@/features/stats';
 import {
   AppErrorBoundary,
@@ -85,24 +85,26 @@ function AppContent() {
 
         // Backfill runs in the background after first paint, then activities
         // reload so any bounding_box / elevation corrections land in state.
+        // Skip while a GPS recording is active so recovery launches stay lean.
         const runBackgroundBackfill = async () => {
           try {
+            const recordingState = await GpsTracker.getRecordingState().catch(() => null);
+            if (recordingState?.phase === 'recording' || recordingState?.phase === 'paused') {
+              simpleLogger.log('Deferring startup backfill while GPS recording is active');
+              return;
+            }
             await Promise.all([
               calculateAndStoreMissingBoundingBoxes(),
               correctSwimElevationGain()
             ]);
             await reloadActivitiesFromLocalStorage();
+            await sweepExpiredSessions();
           } catch (error) {
             simpleLogger.error('Startup backfill error', error);
           }
         };
         void runBackgroundBackfill();
       });
-
-    // Sweep saved recording fix logs older than the 30-day retention window (D10).
-    sweepExpiredSessions().catch(error =>
-      simpleLogger.error('Startup recording session sweep error', error)
-    );
   }, [reloadActivitiesFromLocalStorage]);
 
   return (

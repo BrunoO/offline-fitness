@@ -80,4 +80,19 @@ describe('HomeActivityMapSection', () => {
     expect(getByText('Loading map...')).toBeTruthy();
     expect(queryByTestId('mock-mini-map')).toBeNull();
   });
+
+  it('unmounts MiniMapComponent when screen is unfocused', () => {
+    const { queryByTestId } = render(
+      <HomeActivityMapSection
+        stream={sampleStream}
+        isLoading={false}
+        mapRefreshKey={1}
+        activityTitle="Morning Run"
+        isScreenFocused={false}
+        styles={styles}
+      />
+    );
+
+    expect(queryByTestId('mock-mini-map')).toBeNull();
+  });
 });

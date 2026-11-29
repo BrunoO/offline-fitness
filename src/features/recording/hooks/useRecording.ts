@@ -23,6 +23,7 @@ import { useRecordingPermissions } from './useRecordingPermissions';
 import { writeStreamFile } from '../services/writeStreamFile';
 import { heartRateService } from '@/features/heart-rate';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 
 const MODULE_UNAVAILABLE = 'The recording module is not available in this build.';
 
@@ -317,10 +318,32 @@ export function useRecording(): UseRecordingResult {
     };
   }, []);
 
-  // Keep the hero elapsed timer ticking every second while recording, even
-  // before the first GPS fix arrives or while waiting between GPS fixes.
+  const [isAppActive, setIsAppActive] = useState<boolean>(
+    () => (AppState.currentState ?? 'active') === 'active'
+  );
+  const isAppActiveRef = useRef<boolean>(isAppActive);
+  const pendingLiveStatsRef = useRef<LiveStats | null>(null);
+
   useEffect(() => {
-    if (state.phase !== 'recording' || state.startedAtUtcMs === undefined) {
+    const subscription = AppState.addEventListener('change', nextAppState => {
+      const active = nextAppState === 'active';
+      isAppActiveRef.current = active;
+      setIsAppActive(active);
+      if (active && pendingLiveStatsRef.current !== null) {
+        setLiveStats(pendingLiveStatsRef.current);
+        pendingLiveStatsRef.current = null;
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  // Keep the hero elapsed timer ticking every second while recording in the
+  // foreground, even before the first GPS fix arrives or between GPS fixes.
+  // Paused while backgrounded so Hermes/React do not wake every second.
+  useEffect(() => {
+    if (!isAppActive || state.phase !== 'recording' || state.startedAtUtcMs === undefined) {
       return;
     }
     const startedAtUtcMs = state.startedAtUtcMs;
@@ -332,7 +355,7 @@ export function useRecording(): UseRecordingResult {
     return () => {
       clearInterval(intervalId);
     };
-  }, [state.phase, state.startedAtUtcMs]);
+  }, [isAppActive, state.phase, state.startedAtUtcMs]);
 
   useEffect(() => {
     let stateSubscription: { remove: () => void } | null = null;
@@ -431,7 +454,7 @@ export function useRecording(): UseRecordingResult {
         const smoothedAltitudeM = slopeCalculatorRef.current.getSmoothedAltitude();
         const liveMovingTimeSec = Math.round(movingTimeSecRef.current);
 
-        setLiveStats({
+        const nextLiveStats: LiveStats = {
           elapsedSec: update.elapsedSec,
           movingTimeSec: liveMovingTimeSec,
           distanceMeters: displayDistanceMeters,
@@ -441,7 +464,14 @@ export function useRecording(): UseRecordingResult {
           elevationGainM,
           gpsLost: update.gpsLost,
           hAccM: update.hAccM
-        });
+        };
+
+        if (isAppActiveRef.current) {
+          setLiveStats(nextLiveStats);
+        } else {
+          pendingLiveStatsRef.current = nextLiveStats;
+        }
+
         const detector = splitDetectorRef.current;
         if (detector) {
           const event = detector.checkSplit(displayDistanceMeters, update.elapsedSec * 1000);
