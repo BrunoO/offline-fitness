@@ -1424,7 +1424,7 @@ class GoogleMap3DContainer(
     private fun releaseExistingActiveInstance(except: GoogleMap3DContainer) {
       val existing = activeInstance?.get()
       if (existing != null && existing !== except) {
-        existing.destroyMapInstance(destroySharedView = false)
+        existing.destroyMapInstance(destroySharedView = true)
       }
     }
 
