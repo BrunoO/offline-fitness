@@ -7,7 +7,10 @@ import { getActivityStreams } from '../services/fetchAndStoreStreams';
  * unmount or when `item` changes. Extracted from `ActivityAnalysisView` to
  * keep the component focused on presentation.
  */
-export function useLoadedStream(item: Activity): {
+export function useLoadedStream(
+  item: Activity,
+  enabled: boolean = true
+): {
   loadedStream: ActivityWithStream | undefined;
   isResolved: boolean;
 } {
@@ -17,6 +20,10 @@ export function useLoadedStream(item: Activity): {
   } | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+
     let isMounted = true;
 
     const loadStream = async () => {
@@ -48,8 +55,8 @@ export function useLoadedStream(item: Activity): {
     return () => {
       isMounted = false;
     };
-  }, [item]);
+  }, [item, enabled]);
 
-  const isResolved = resolution?.id === item.id;
+  const isResolved = enabled && resolution?.id === item.id;
   return { loadedStream: isResolved ? resolution?.stream : undefined, isResolved };
 }

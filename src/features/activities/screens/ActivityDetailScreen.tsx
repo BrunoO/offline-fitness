@@ -1,5 +1,5 @@
 import React, { JSX, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme';
@@ -63,14 +63,6 @@ export function ActivityDetailScreen({
   const [editModalVisible, setEditModalVisible] = useState<boolean>(Boolean(initialOpenEdit));
   const [rawStream, setRawStream] = useState<StreamSet | null>(null);
   const [streamVersion, setStreamVersion] = useState<number>(0);
-  const [isReady, setIsReady] = useState(false);
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      setIsReady(true);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
 
   useEffect(() => {
     if (initialOpenEdit) {
@@ -132,14 +124,6 @@ export function ActivityDetailScreen({
     );
   }
 
-  if (!isReady) {
-    return (
-      <View style={[styles.container, styles.emptyContainer, { paddingBottom: insets.bottom }]}>
-        <ActivityIndicator color={theme.primary} />
-      </View>
-    );
-  }
-
   return (
     <View style={[styles.container, { paddingBottom: insets.bottom }]}>
       <ActivityAnalysisView
@@ -147,15 +131,17 @@ export function ActivityDetailScreen({
         item={activity}
         allActivities={globalActivities}
       />
-      <ActivityEditModal
-        visible={editModalVisible}
-        activity={activity}
-        globalActivities={globalActivities}
-        rawStream={rawStream}
-        initialTab={initialOpenEdit ?? 'details'}
-        onClose={() => setEditModalVisible(false)}
-        onSave={handleSaveActivity}
-      />
+      {editModalVisible ? (
+        <ActivityEditModal
+          visible={editModalVisible}
+          activity={activity}
+          globalActivities={globalActivities}
+          rawStream={rawStream}
+          initialTab={initialOpenEdit ?? 'details'}
+          onClose={() => setEditModalVisible(false)}
+          onSave={handleSaveActivity}
+        />
+      ) : null}
     </View>
   );
 }

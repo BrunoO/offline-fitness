@@ -264,4 +264,22 @@ describe('ActivityAnalysisView - Similar Activity Comparison', () => {
     expect(getByText('9.80 km')).toBeTruthy();
     expect(getByText('-0.20 km')).toBeTruthy();
   });
+
+  it('renders hero summary immediately and shows map loading placeholder until deferred mount completes', async () => {
+    const rafSpy = jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => 1);
+    try {
+      const { getByTestId, getAllByText, queryByTestId } = render(
+        <ThemeProvider>
+          <ActivityAnalysisView item={baseActivity} allActivities={allActivities} />
+        </ThemeProvider>
+      );
+
+      expect(getByTestId('hero-title').props.children).toBe('Morning 10k Run');
+      expect(getByTestId('map-loading-placeholder')).toBeTruthy();
+      expect(getAllByText('Loading data, please wait...').length).toBeGreaterThanOrEqual(1);
+      expect(queryByTestId('mock-mini-map')).toBeNull();
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
 });

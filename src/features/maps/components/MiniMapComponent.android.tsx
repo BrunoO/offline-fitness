@@ -405,11 +405,17 @@ function useMapCameraLifecycle(options: Readonly<MapCameraLifecycleOptions>) {
     fitToTrackRef.current = fitToTrack;
   });
 
+  const hasFocusedOnceRef = React.useRef(false);
+
   useFocusEffect(
     React.useCallback(() => {
-      setIsMapReady(false);
-      setCurrentRegion(null);
-      setMapKey(prev => prev + 1);
+      if (hasFocusedOnceRef.current) {
+        setIsMapReady(false);
+        setCurrentRegion(null);
+        setMapKey(prev => prev + 1);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
 
       const timer = setTimeout(() => {
         fitToTrackRef.current();

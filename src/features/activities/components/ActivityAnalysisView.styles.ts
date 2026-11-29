@@ -583,5 +583,33 @@ export const createStyles = (theme: ResolvedTheme) =>
       fontSize: 13,
       color: theme.textMuted,
       textDecorationLine: 'underline'
+    },
+    mapLoadingPlaceholder: {
+      width: '100%',
+      aspectRatio: 4 / 3,
+      backgroundColor: theme.surfaceMuted,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10
+    },
+    sectionLoadingCard: {
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingVertical: 28,
+      paddingHorizontal: 16,
+      marginVertical: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10
+    },
+    loadingPlaceholderText: {
+      fontSize: 14,
+      color: theme.textMuted,
+      textAlign: 'center'
     }
   });

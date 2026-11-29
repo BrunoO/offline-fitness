@@ -11,7 +11,16 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
 import * as Haptics from 'expo-haptics';
 import React, { JSX, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Modal, Pressable, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Button,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  TouchableOpacity,
+  View
+} from 'react-native';
 // Reverted: no gesture handler for chart zoom
 import {
   Activity,
@@ -1346,7 +1355,22 @@ function AltitudeProfileCard({
   );
 }
 
+function SectionLoadingPlaceholder({
+  message = 'Loading data, please wait...'
+}: Readonly<{ message?: string }>): JSX.Element {
+  const theme = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
+  return (
+    <View style={styles.sectionLoadingCard}>
+      <ActivityIndicator size="small" color={theme.primary} />
+      <Text style={styles.loadingPlaceholderText}>{message}</Text>
+    </View>
+  );
+}
+
 interface TelemetryChartsProps {
+  isLoading: boolean;
   altitudeDataXY: { x: number; y: number }[] | undefined;
   elevationGain: { x: number; y: number }[] | undefined;
   heartRateDataXY: { x: number; y: number }[] | undefined;
@@ -1361,6 +1385,7 @@ interface TelemetryChartsProps {
 }
 
 function TelemetryChartsSection({
+  isLoading,
   altitudeDataXY,
   elevationGain,
   heartRateDataXY,
@@ -1375,6 +1400,10 @@ function TelemetryChartsSection({
 }: Readonly<TelemetryChartsProps>): JSX.Element {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
+
+  if (isLoading) {
+    return <SectionLoadingPlaceholder />;
+  }
 
   return (
     <>
@@ -1431,6 +1460,7 @@ function TelemetryChartsSection({
 
 interface RouteMatchesSectionProps {
   item: Activity;
+  isLoading: boolean;
   similarActivities: Activity[];
   similarActivitiesByTrack: { activity: Activity; similarity: number; reversed: boolean }[];
   trackSimilarCount: number;
@@ -1554,6 +1584,7 @@ function SplitsSection({
 
 interface OverviewSectionProps {
   item: Activity;
+  isLoading: boolean;
   splits: readonly StreamSplit[];
   hrZoneDistribution: HeartRateZoneDistribution | null;
   altitudeDataXY: { x: number; y: number }[] | undefined;
@@ -1566,6 +1597,7 @@ interface OverviewSectionProps {
 
 function OverviewSection({
   item,
+  isLoading,
   splits,
   hrZoneDistribution,
   altitudeDataXY,
@@ -1578,26 +1610,33 @@ function OverviewSection({
   return (
     <>
       <ActivityDetails item={item} />
-      {splits.length > 0 ? <SplitsSection splits={splits} activityType={item.type} /> : null}
-      {hrZoneDistribution ? <HeartRateZonesCard distribution={hrZoneDistribution} /> : null}
-      {altitudeDataXY && altitudeDataXY.length > 0 ? (
-        <AltitudeProfileCard
-          subtitle={hasDistanceAxis ? 'Elevation over distance' : 'Elevation over time'}
-          hasDistanceAxis={hasDistanceAxis}
-          scrubDetails={scrubDetails}
-          onClearScrub={() => onScrubChange(null)}
-          altitudeDataXY={altitudeDataXY}
-          mapWidth={mapWidth}
-          scrubX={scrubX}
-          onScrubChange={onScrubChange}
-        />
-      ) : null}
+      {isLoading ? (
+        <SectionLoadingPlaceholder />
+      ) : (
+        <>
+          {splits.length > 0 ? <SplitsSection splits={splits} activityType={item.type} /> : null}
+          {hrZoneDistribution ? <HeartRateZonesCard distribution={hrZoneDistribution} /> : null}
+          {altitudeDataXY && altitudeDataXY.length > 0 ? (
+            <AltitudeProfileCard
+              subtitle={hasDistanceAxis ? 'Elevation over distance' : 'Elevation over time'}
+              hasDistanceAxis={hasDistanceAxis}
+              scrubDetails={scrubDetails}
+              onClearScrub={() => onScrubChange(null)}
+              altitudeDataXY={altitudeDataXY}
+              mapWidth={mapWidth}
+              scrubX={scrubX}
+              onScrubChange={onScrubChange}
+            />
+          ) : null}
+        </>
+      )}
     </>
   );
 }
 
 function RouteMatchesSection({
   item,
+  isLoading,
   similarActivities,
   similarActivitiesByTrack,
   trackSimilarCount,
@@ -1614,6 +1653,10 @@ function RouteMatchesSection({
 }: Readonly<RouteMatchesSectionProps>): JSX.Element {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
+
+  if (isLoading) {
+    return <SectionLoadingPlaceholder />;
+  }
 
   return (
     <View style={styles.similarActivitiesContainer}>
@@ -1672,6 +1715,151 @@ function computeHeartRateSummary(
   return { avg, max };
 }
 
+function useSimilarTrackMatches(
+  item: Activity,
+  allActivities: Activity[],
+  iouThreshold: number,
+  trackSimilarityThreshold: number,
+  isStreamResolved: boolean,
+  baseStreamSet: ActivityStream | undefined
+) {
+  const [similarActivities, setSimilarActivities] = useState<Activity[]>([]);
+  const [similarActivitiesByTrack, setSimilarActivitiesByTrack] = useState<
+    { activity: Activity; similarity: number; reversed: boolean }[]
+  >([]);
+  const [isLoadingTracks, setIsLoadingTracks] = useState<boolean>(false);
+
+  // Heavy effect: re-runs only when item, activities, IoU threshold, or the
+  // loaded base stream changes. trackSimilarityThreshold intentionally excluded —
+  // it only filters the already-computed byTrack results, so changing it should
+  // not re-trigger findSimilarActivitiesByTrack (async file I/O against all
+  // similar activities). Gated on isStreamResolved so we can pass the already
+  // loaded base stream and avoid a duplicate disk read.
+  useEffect(() => {
+    if (!item) return;
+    if (!isStreamResolved) {
+      setSimilarActivities([]);
+      setSimilarActivitiesByTrack([]);
+      setIsLoadingTracks(false);
+      return;
+    }
+    let cancelled = false;
+    const similar = findSimilarActivities(item, allActivities, iouThreshold);
+    setSimilarActivities(similar);
+    if (similar.length > 0) {
+      setIsLoadingTracks(true);
+      findSimilarActivitiesByTrack(item, similar, baseStreamSet)
+        .then(byTrack => {
+          if (!cancelled) {
+            setSimilarActivitiesByTrack(byTrack);
+            setIsLoadingTracks(false);
+          }
+        })
+        .catch(error => {
+          if (!cancelled) {
+            simpleLogger.error('Error finding similar activities by track:', error);
+            setSimilarActivitiesByTrack([]);
+            setIsLoadingTracks(false);
+          }
+        });
+    } else {
+      setSimilarActivitiesByTrack([]);
+      setIsLoadingTracks(false);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [item, allActivities, iouThreshold, isStreamResolved, baseStreamSet]);
+
+  const trackTrendLineData = useMemo(() => {
+    const trackSimilarActivities = similarActivitiesByTrack
+      .filter(a => a.similarity >= trackSimilarityThreshold && !a.reversed)
+      .map(a => a.activity);
+    if (trackSimilarActivities.length === 0) return [];
+    const paceSport = isPaceSport(item.type);
+    const valueExtractor = paceSport
+      ? (a: Activity) => calculatePaceMinPerKm(a.distance, a.moving_time || a.elapsed_time)
+      : (a: Activity) => calculateSpeedKmh(a.distance, a.moving_time || a.elapsed_time);
+    return calculateTrendLine([item, ...trackSimilarActivities], valueExtractor);
+  }, [item, similarActivitiesByTrack, trackSimilarityThreshold]);
+
+  return {
+    similarActivities,
+    similarActivitiesByTrack,
+    trackTrendLineData,
+    isLoadingMatches: !isStreamResolved || isLoadingTracks
+  };
+}
+
+function useDeferredMount(): boolean {
+  const [isReady, setIsReady] = useState<boolean>(false);
+
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const frameId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        setIsReady(true);
+      }, 0);
+    });
+    return () => {
+      cancelAnimationFrame(frameId);
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+    };
+  }, []);
+
+  return isReady;
+}
+
+interface ActivityMapSectionProps {
+  isReadyToMount: boolean;
+  stream: ActivityStream | undefined;
+  overlayStream: ActivityStream | undefined;
+  overlayColor: string;
+  item: Activity;
+  highlightCoordinate: LatLng | null | undefined;
+  onWidthChange: (width: number) => void;
+}
+
+function ActivityMapSection({
+  isReadyToMount,
+  stream,
+  overlayStream,
+  overlayColor,
+  item,
+  highlightCoordinate,
+  onWidthChange
+}: Readonly<ActivityMapSectionProps>): JSX.Element {
+  const theme = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
+  return (
+    <View
+      onLayout={event => {
+        onWidthChange(event.nativeEvent.layout.width);
+      }}
+    >
+      {isReadyToMount ? (
+        <MiniMapComponent
+          stream={stream}
+          overlayStream={overlayStream}
+          overlayColor={overlayColor}
+          activityId={item.id}
+          title={item.name}
+          activityType={item.type}
+          highlightCoordinate={highlightCoordinate}
+        />
+      ) : (
+        <View testID="map-loading-placeholder" style={styles.mapLoadingPlaceholder}>
+          <ActivityIndicator size="small" color={theme.primary} />
+          <Text style={styles.loadingPlaceholderText}>Loading data, please wait...</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 /**
  * A comprehensive component for displaying activity analysis including map, similar activities, charts, and detailed information.
  * @param item The activity to display.
@@ -1691,19 +1879,30 @@ export function ActivityAnalysisView({
   const [scrubX, setScrubX] = useState<number | null>(null);
   const [isMatchSettingsVisible, setIsMatchSettingsVisible] = useState<boolean>(false);
   const [mapWidth, setMapWidth] = useState<number>(0);
-  const { loadedStream, isResolved: isStreamResolved } = useLoadedStream(item);
+  const isTransitionComplete = useDeferredMount();
+
+  const { loadedStream, isResolved: isStreamResolved } = useLoadedStream(
+    item,
+    isTransitionComplete
+  );
   const [overlayStream, setOverlayStream] = useState<ActivityStream | undefined>();
   const [selectedSimilarActivity, setSelectedSimilarActivity] = useState<Activity | null>(null);
   const streamLoadingIdRef = useRef<string | null>(null);
-  const [similarActivities, setSimilarActivities] = useState<Activity[]>([]);
-  const [similarActivitiesByTrack, setSimilarActivitiesByTrack] = useState<
-    { activity: Activity; similarity: number; reversed: boolean }[]
-  >([]);
-  const [trackTrendLineData, setTrackTrendLineData] = useState<{ x: Date; y: number }[]>([]);
   const [exportProgress, setExportProgress] = useState(0);
   const userProfile = useUserProfile();
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
+
+  const { similarActivities, similarActivitiesByTrack, trackTrendLineData, isLoadingMatches } =
+    useSimilarTrackMatches(
+      item,
+      allActivities,
+      iouThreshold,
+      trackSimilarityThreshold,
+      isStreamResolved,
+      loadedStream?.streamSet
+    );
+
   const trackSimilarCount = similarActivitiesByTrack.filter(
     a => a.similarity >= trackSimilarityThreshold && !a.reversed
   ).length;
@@ -1727,59 +1926,6 @@ export function ActivityAnalysisView({
   useEffect(() => {
     setIouThreshold(getDefaultIoUThreshold(item));
   }, [item]);
-
-  // Heavy effect: re-runs only when item, activities, IoU threshold, or the
-  // loaded base stream changes. trackSimilarityThreshold intentionally excluded —
-  // it only filters the already-computed byTrack results, so changing it should
-  // not re-trigger findSimilarActivitiesByTrack (async file I/O against all
-  // similar activities). Gated on isStreamResolved so we can pass the already
-  // loaded base stream and avoid a duplicate disk read.
-  useEffect(() => {
-    if (!item) return;
-    if (!isStreamResolved) {
-      setSimilarActivities([]);
-      setSimilarActivitiesByTrack([]);
-      return;
-    }
-    let cancelled = false;
-    const similar = findSimilarActivities(item, allActivities, iouThreshold);
-    setSimilarActivities(similar);
-    if (similar.length > 0) {
-      findSimilarActivitiesByTrack(item, similar, loadedStream?.streamSet)
-        .then(byTrack => {
-          if (!cancelled) setSimilarActivitiesByTrack(byTrack);
-        })
-        .catch(error => {
-          if (!cancelled) {
-            simpleLogger.error('Error finding similar activities by track:', error);
-            setSimilarActivitiesByTrack([]);
-          }
-        });
-    } else {
-      setSimilarActivitiesByTrack([]);
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [item, allActivities, iouThreshold, isStreamResolved, loadedStream?.streamSet]);
-
-  // Cheap effect: recalculates track trendline when the threshold or the raw
-  // byTrack results change. Separated so threshold changes don't re-trigger
-  // the expensive findSimilarActivitiesByTrack above.
-  useEffect(() => {
-    const trackSimilarActivities = similarActivitiesByTrack
-      .filter(a => a.similarity >= trackSimilarityThreshold && !a.reversed)
-      .map(a => a.activity);
-    const paceSport = isPaceSport(item.type);
-    const valueExtractor = paceSport
-      ? (a: Activity) => calculatePaceMinPerKm(a.distance, a.moving_time || a.elapsed_time)
-      : (a: Activity) => calculateSpeedKmh(a.distance, a.moving_time || a.elapsed_time);
-    setTrackTrendLineData(
-      trackSimilarActivities.length > 0
-        ? calculateTrendLine([item, ...trackSimilarActivities], valueExtractor)
-        : []
-    );
-  }, [item, similarActivitiesByTrack, trackSimilarityThreshold]);
 
   const coordinates = loadedStream?.streamSet.coordinates;
   const timeData = loadedStream?.streamSet.time;
@@ -1875,6 +2021,8 @@ export function ActivityAnalysisView({
     [selectedSimilarActivity, similarActivitiesByTrack, theme.chartReverse, theme.info]
   );
 
+  const isMapReadyToMount = isTransitionComplete && isStreamResolved;
+
   return (
     <View style={styles.container}>
       <ScrollView
@@ -1887,22 +2035,15 @@ export function ActivityAnalysisView({
           comparedItem={selectedSimilarActivity}
           comparisonColor={comparisonColor}
         />
-        <View
-          onLayout={event => {
-            const { width } = event.nativeEvent.layout;
-            setMapWidth(width); // so that the chart has same size as the map
-          }}
-        >
-          <MiniMapComponent
-            stream={loadedStream?.streamSet}
-            overlayStream={overlayStream}
-            overlayColor={comparisonColor}
-            activityId={item.id}
-            title={item.name}
-            activityType={item.type}
-            highlightCoordinate={scrubDetails?.coordinate}
-          />
-        </View>
+        <ActivityMapSection
+          isReadyToMount={isMapReadyToMount}
+          stream={loadedStream?.streamSet}
+          overlayStream={overlayStream}
+          overlayColor={comparisonColor}
+          item={item}
+          highlightCoordinate={scrubDetails?.coordinate}
+          onWidthChange={setMapWidth}
+        />
 
         <AnalysisTabBar
           activeTab={activeTab}
@@ -1913,6 +2054,7 @@ export function ActivityAnalysisView({
         {activeTab === 'routes' ? (
           <RouteMatchesSection
             item={item}
+            isLoading={isLoadingMatches}
             similarActivities={similarActivities}
             similarActivitiesByTrack={similarActivitiesByTrack}
             trackSimilarCount={trackSimilarCount}
@@ -1932,6 +2074,7 @@ export function ActivityAnalysisView({
         {activeTab === 'overview' ? (
           <OverviewSection
             item={item}
+            isLoading={!isStreamResolved}
             splits={splits}
             hrZoneDistribution={hrZoneDistribution}
             altitudeDataXY={altitudeDataXY}
@@ -1945,6 +2088,7 @@ export function ActivityAnalysisView({
 
         {activeTab === 'charts' ? (
           <TelemetryChartsSection
+            isLoading={!isStreamResolved}
             altitudeDataXY={altitudeDataXY}
             elevationGain={elevationGain}
             heartRateDataXY={heartRateDataXY}
@@ -1959,22 +2103,24 @@ export function ActivityAnalysisView({
           />
         ) : null}
       </ScrollView>
-      <MatchSettingsModal
-        isVisible={isMatchSettingsVisible}
-        activity={item}
-        similarActivitiesCount={similarActivities.length}
-        trackSimilarCount={trackSimilarCount}
-        trackReverseCount={trackReverseCount}
-        iouThreshold={iouThreshold}
-        trackSimilarityThreshold={trackSimilarityThreshold}
-        onClose={() => setIsMatchSettingsVisible(false)}
-        onTrackSimilarityChange={setTrackSimilarityThreshold}
-        onIoUChange={setIouThreshold}
-        onResetDefaults={() => {
-          setTrackSimilarityThreshold(0.7);
-          setIouThreshold(getDefaultIoUThreshold(item));
-        }}
-      />
+      {isMatchSettingsVisible ? (
+        <MatchSettingsModal
+          isVisible={isMatchSettingsVisible}
+          activity={item}
+          similarActivitiesCount={similarActivities.length}
+          trackSimilarCount={trackSimilarCount}
+          trackReverseCount={trackReverseCount}
+          iouThreshold={iouThreshold}
+          trackSimilarityThreshold={trackSimilarityThreshold}
+          onClose={() => setIsMatchSettingsVisible(false)}
+          onTrackSimilarityChange={setTrackSimilarityThreshold}
+          onIoUChange={setIouThreshold}
+          onResetDefaults={() => {
+            setTrackSimilarityThreshold(0.7);
+            setIouThreshold(getDefaultIoUThreshold(item));
+          }}
+        />
+      ) : null}
     </View>
   );
 

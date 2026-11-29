@@ -268,9 +268,14 @@ export async function findSimilarActivitiesByTrack(
     }
   );
 
+  const streamsById = new Map<string, ActivityStream>();
+  for (const s of streams) {
+    streamsById.set(s.activity.id, s.streamSet);
+  }
+
   const baseCoordinates = hasPreloadedBase
     ? preloadedCoordinates
-    : streams.find(s => s.activity.id === activity.id)?.streamSet.coordinates;
+    : streamsById.get(activity.id)?.coordinates;
 
   if (!baseCoordinates || baseCoordinates.length === 0) {
     simpleLogger.warn(`No stream found for current activity ${activity.id}`, {
@@ -280,24 +285,44 @@ export async function findSimilarActivitiesByTrack(
     return [];
   }
 
+  const COMPARE_CHUNK_SIZE = 5;
   let missingStreams = 0;
-  const similarActivitiesWithTracks = similarActivities.map(otherActivity => {
-    const otherActivityStream = streams.find(s => s.activity.id === otherActivity.id);
-    if (!otherActivityStream?.streamSet.coordinates) {
-      missingStreams++;
-      simpleLogger.warn(`No stream found for similar activity ${otherActivity.id}`, {
-        activityId: otherActivity.id,
-        hasStream: !!otherActivityStream,
-        hasCoordinates: !!otherActivityStream?.streamSet.coordinates
-      });
-      return { activity: otherActivity, similarity: 0, reversed: false };
-    }
+  const similarActivitiesWithTracks: {
+    activity: Activity;
+    similarity: number;
+    reversed: boolean;
+  }[] = [];
 
-    const { similarity, reversed } = compareTracks(
-      baseCoordinates,
-      otherActivityStream.streamSet.coordinates
-    );
-    return { activity: otherActivity, similarity, reversed };
+  await new Promise<void>(resolve => {
+    const processChunk = (startIdx: number) => {
+      const endIdx = Math.min(startIdx + COMPARE_CHUNK_SIZE, similarActivities.length);
+      for (let i = startIdx; i < endIdx; i++) {
+        const otherActivity = similarActivities[i];
+        const otherStream = streamsById.get(otherActivity.id);
+        if (!otherStream?.coordinates) {
+          missingStreams++;
+          simpleLogger.warn(`No stream found for similar activity ${otherActivity.id}`, {
+            activityId: otherActivity.id,
+            hasStream: Boolean(otherStream),
+            hasCoordinates: Boolean(otherStream?.coordinates)
+          });
+          similarActivitiesWithTracks.push({
+            activity: otherActivity,
+            similarity: 0,
+            reversed: false
+          });
+        } else {
+          const { similarity, reversed } = compareTracks(baseCoordinates, otherStream.coordinates);
+          similarActivitiesWithTracks.push({ activity: otherActivity, similarity, reversed });
+        }
+      }
+      if (endIdx < similarActivities.length) {
+        setTimeout(() => processChunk(endIdx), 0);
+      } else {
+        resolve();
+      }
+    };
+    processChunk(0);
   });
 
   simpleLogger.log(`Completed similarity calculation for activity ${activity.id}`, {
