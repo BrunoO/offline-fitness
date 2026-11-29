@@ -146,6 +146,14 @@ class GoogleMap3DContainer(
     // Always create a fresh Map3DView. The shared view reuse approach was
     // abandoned because getMap3DViewAsync only fires once per view instance,
     // and reusing caused "child already has a parent" crashes.
+    // Ensure any existing view is detached before creating a new one.
+    val existingView = map3DView
+    if (existingView != null) {
+      (existingView.parent as? ViewGroup)?.removeView(existingView)
+      map3DView = null
+    }
+
+    // Create a fresh Map3DView.
     val view = Map3DView(hostContext, Map3DMode.HYBRID)
     view.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     addView(view)
@@ -288,7 +296,8 @@ class GoogleMap3DContainer(
       } catch (e: Exception) {
         Log.w(TAG, "Error detaching/destroying Map3DView", e)
       }
-      removeView(view)
+      // Remove from whatever parent currently holds it, not just this container.
+      (view.parent as? ViewGroup)?.removeView(view)
     }
 
     if (activeInstance === this) {
