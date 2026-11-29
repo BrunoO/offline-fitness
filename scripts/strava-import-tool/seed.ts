@@ -571,7 +571,7 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
     // worker fails in turn and the run aborts at most a few activities late —
     // the abort exists to stop grinding, not to count precisely.
     const worker = async (): Promise<void> => {
-      const processNext = async (): Promise<void> => {
+      while (true) {
         if (fatalError) return;
         const row = queue.shift();
         if (!row) return;
@@ -588,9 +588,7 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
         // nothing changed, so all-skip runs do zero interim writes.
         if (!dryRun && done % checkpointEvery === 0) void writeState(false);
         options.onProgress?.({ done, total, currentActivityId: row.id });
-        return processNext();
-      };
-      return processNext();
+      }
     };
 
     await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));
