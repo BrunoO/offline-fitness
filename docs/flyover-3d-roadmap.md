@@ -77,3 +77,7 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
 
 - [ ] **Exact 3D terrain datum alignment**
   - Align track altitude directly with Google's 3D mesh datum to enable future vertical 3D visuals such as extruded elevation curtains (`PolylineOptions.setExtruded(true)`) without floating or underground clipping.
+
+- [ ] **Reliable per-segment slope % from DEM elevation**
+  - Use DEM elevation (from the Elevation API) combined with distance along the track to compute slope % per segment/climb, smoothed over a small window to suppress DEM noise.
+  - More reliable than GPS/barometric-derived slope for climb categorization, color-coded telemetry ribbon, and auto climb callouts; cached locally in the stream file.
