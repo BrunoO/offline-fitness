@@ -101,17 +101,19 @@ export function buildRecordedActivity(args: BuildRecordedActivityArgs): Activity
   const type = profileToActivityType(meta.profile);
   const isSwim = type === 'Swim';
 
-  const wallClock = new Date(startUtcMs);
-  const year = wallClock.getFullYear();
-  const month = wallClock.getMonth() + 1;
-  const day = wallClock.getDate();
-  const hour = wallClock.getHours();
-  const minute = wallClock.getMinutes();
-  const second = wallClock.getSeconds();
+  const utcOffsetSeconds = Number.isFinite(meta.deviceUtcOffsetSeconds)
+    ? meta.deviceUtcOffsetSeconds
+    : -Math.round(new Date(startUtcMs).getTimezoneOffset() * 60);
+  const localClock = new Date(startUtcMs + utcOffsetSeconds * 1000);
+  const year = localClock.getUTCFullYear();
+  const month = localClock.getUTCMonth() + 1;
+  const day = localClock.getUTCDate();
+  const hour = localClock.getUTCHours();
+  const minute = localClock.getUTCMinutes();
+  const second = localClock.getUTCSeconds();
 
   const localDate = `${year}-${pad(month)}-${pad(day)}`;
   const localTime = `${pad(hour)}:${pad(minute)}:${pad(second)}`;
-  const utcOffsetSeconds = -Math.round(wallClock.getTimezoneOffset() * 60);
 
   const durationSec = replay.stats.elapsedTimeSec;
   const movingTime = isSwim ? durationSec : replay.stats.movingTimeSec;

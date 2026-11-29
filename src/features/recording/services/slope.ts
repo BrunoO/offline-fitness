@@ -9,6 +9,8 @@ export const SLOPE_DEADBAND_GPS_M = 1;
 export const SMOOTHING_ALPHA = 0.25;
 export const BARO_WEIGHT_GPS = 0.15;
 export const BARO_WEIGHT_BARO = 0.85;
+/** Slow bias adaptation rate (~200 fixes) to absorb weather pressure drift while preserving barometric precision. */
+export const BARO_BIAS_ALPHA = 0.005;
 export const HYSTERESIS_THRESHOLD_BARO_M = 1.5;
 export const HYSTERESIS_THRESHOLD_GPS_M = 3.5;
 const STATIONARY_HOLD_MS = 5_000;
@@ -181,6 +183,7 @@ export class LiveSlopeCalculator {
     if (eleM == null) {
       return baroDerived;
     }
+    this.baselineBaro += BARO_BIAS_ALPHA * (baroAlt - eleM - this.baselineBaro);
     return BARO_WEIGHT_GPS * eleM + BARO_WEIGHT_BARO * baroDerived;
   }
 

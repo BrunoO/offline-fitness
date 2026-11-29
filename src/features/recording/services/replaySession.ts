@@ -4,6 +4,7 @@ import type { FixLogEntry, Profile, RecordingMeta } from './gpsTracker';
 import type { HeartRateSample } from '../types/heartRate';
 import type { EncodableStreamSet } from '@/shared/services/streamCodec';
 import {
+  BARO_BIAS_ALPHA,
   BARO_WEIGHT_BARO,
   BARO_WEIGHT_GPS,
   barometricAltitude,
@@ -19,6 +20,8 @@ import { SplitDetector } from './splits';
 import type { SplitEvent } from './splits';
 
 const AUTO_PAUSE_DURATION_MS = 3_000;
+/** Dual-threshold hysteresis: exiting auto-pause requires 1.5x stationary speed to avoid chatter. */
+const AUTO_PAUSE_RESUME_SPEED_MULTIPLIER = 1.5;
 
 const roundCoordinate = (value: number): number => Math.round(value * 1e6) / 1e6;
 const roundElevation = (value: number): number => Math.round(value * 10) / 10;
@@ -100,11 +103,11 @@ function createAltitudeState(): AltitudeState {
   };
 }
 
-function fuseBarometer(state: AltitudeState, msl: number | null, pressure: number): number {
+function fuseBarometer(state: AltitudeState, msl: number | null, pressure: number): number | null {
   const baroAlt = barometricAltitude(pressure);
   if (state.baselineBaro == null) {
     if (msl == null) {
-      return 0;
+      return null;
     }
     state.baselineBaro = baroAlt - msl;
     return msl;
@@ -113,6 +116,7 @@ function fuseBarometer(state: AltitudeState, msl: number | null, pressure: numbe
   if (msl == null) {
     return baroDerived;
   }
+  state.baselineBaro += BARO_BIAS_ALPHA * (baroAlt - msl - state.baselineBaro);
   return BARO_WEIGHT_GPS * msl + BARO_WEIGHT_BARO * baroDerived;
 }
 
@@ -176,9 +180,15 @@ function sampleAltitude(
 ): { smoothed: number; gain: number; loss: number } {
   const msl = resolveMslAltitude(state, location, ctx);
 
-  let estimated = msl ?? 0;
+  let estimated: number | null = msl;
   if (location.pressure != null) {
     estimated = fuseBarometer(state, msl, location.pressure);
+  }
+
+  state.cumulativeDistance += stepDistance;
+
+  if (estimated == null) {
+    return { smoothed: state.smoothed ?? 0, gain: state.gain, loss: state.loss };
   }
 
   const smoothed =
@@ -186,8 +196,6 @@ function sampleAltitude(
       ? estimated
       : SMOOTHING_ALPHA * estimated + (1 - SMOOTHING_ALPHA) * state.smoothed;
   state.smoothed = smoothed;
-
-  state.cumulativeDistance += stepDistance;
 
   if (isSwimming) {
     state.gain = 0;
@@ -285,9 +293,10 @@ function postAutoPauseFilterReason(
   fix: FixLogEntry,
   lastAccepted: FixLogEntry | null,
   filterOptions: FilterOptions,
-  meta: RecordingMeta
+  meta: RecordingMeta,
+  crossedManualPause: boolean
 ): string | null {
-  if (lastAccepted === null) {
+  if (lastAccepted === null || crossedManualPause) {
     return null;
   }
   const deltaMs = fix.t - lastAccepted.t;
@@ -366,29 +375,62 @@ function handleManualPauseBoundary(ctx: ReplayContext, fix: FixLogEntry): void {
   ctx.altitudeState.anchor = null;
 }
 
-function handleAutoPause(ctx: ReplayContext, fix: FixLogEntry, speed: number): boolean {
-  if (speed < ctx.filterOptions.stationarySpeedThreshold) {
+function handleAutoPause(
+  ctx: ReplayContext,
+  fix: FixLogEntry,
+  speed: number
+): { isPaused: boolean; justResumed: boolean } {
+  const enterThreshold = ctx.filterOptions.stationarySpeedThreshold;
+  const exitThreshold = enterThreshold * AUTO_PAUSE_RESUME_SPEED_MULTIPLIER;
+
+  if (ctx.autoPausedSince !== null) {
+    if (speed >= exitThreshold) {
+      ctx.autoPauseGaps.push({ startMs: ctx.autoPausedSince, endMs: fix.t });
+      ctx.autoPausedSince = null;
+      ctx.belowThresholdSince = null;
+      // Reset altitude hysteresis anchor so barometric drift during a stop is not counted as climb/descent.
+      ctx.altitudeState.anchor = null;
+      return { isPaused: false, justResumed: true };
+    }
+    return { isPaused: true, justResumed: false };
+  }
+
+  if (speed < enterThreshold) {
     ctx.belowThresholdSince ??= fix.t;
-    if (
-      ctx.autoPausedSince === null &&
-      ctx.belowThresholdSince !== null &&
-      fix.t - ctx.belowThresholdSince >= AUTO_PAUSE_DURATION_MS
-    ) {
+    if (fix.t - ctx.belowThresholdSince >= AUTO_PAUSE_DURATION_MS) {
       ctx.autoPausedSince = ctx.belowThresholdSince;
       if (ctx.currentSegmentStart !== null && ctx.latlng.length > 0) {
         ctx.segments.push({ startIndex: ctx.currentSegmentStart, endIndex: ctx.latlng.length - 1 });
         ctx.currentSegmentStart = null;
       }
-      return true;
+      return { isPaused: true, justResumed: false };
     }
   } else {
-    if (ctx.autoPausedSince !== null && ctx.belowThresholdSince !== null) {
-      ctx.autoPauseGaps.push({ startMs: ctx.autoPausedSince, endMs: fix.t });
-      ctx.autoPausedSince = null;
-    }
     ctx.belowThresholdSince = null;
   }
-  return ctx.autoPausedSince !== null;
+  return { isPaused: false, justResumed: false };
+}
+
+function computeActiveElapsedMsAt(ctx: ReplayContext, timestampMs: number): number {
+  const startedAt = ctx.meta.startedAtUtcMs;
+  const rawElapsedMs = Math.max(0, timestampMs - startedAt);
+  const pauses = ctx.meta.pauses ?? [];
+
+  let manualPauseMs = 0;
+  for (const pause of pauses) {
+    if (pause.startUtcMs >= timestampMs) continue;
+    const end = Math.min(pause.endUtcMs ?? timestampMs, timestampMs);
+    manualPauseMs += Math.max(0, end - pause.startUtcMs);
+  }
+
+  let autoPauseMs = 0;
+  for (const gap of ctx.autoPauseGaps) {
+    if (gap.startMs >= timestampMs) continue;
+    const end = Math.min(gap.endMs, timestampMs);
+    autoPauseMs += subtractManualPauses(gap.startMs, end, pauses, timestampMs);
+  }
+
+  return Math.max(0, rawElapsedMs - manualPauseMs - autoPauseMs);
 }
 
 const HR_MATCH_WINDOW_MS = 10_000;
@@ -448,7 +490,7 @@ function appendAcceptedPoint(
 
   ctx.latlng.push([roundedLat, roundedLon]);
   ctx.altitude.push(roundedAlt);
-  ctx.time.push(Math.round((fix.t - ctx.meta.startedAtUtcMs) / 1000));
+  ctx.time.push(Math.max(0, Math.round((fix.t - ctx.meta.startedAtUtcMs) / 1000)));
   ctx.heartrate.push(nearestHeartRate(ctx.heartRateSamples, fix.t));
 
   ctx.distanceMeters += stepDistance;
@@ -458,10 +500,8 @@ function appendAcceptedPoint(
     ctx.maxSpeedMps = fixSpeed;
   }
 
-  const splitEvent = ctx.splitDetector.checkSplit(
-    ctx.distanceMeters,
-    fix.t - ctx.meta.startedAtUtcMs
-  );
+  const activeElapsedMs = computeActiveElapsedMsAt(ctx, fix.t);
+  const splitEvent = ctx.splitDetector.checkSplit(ctx.distanceMeters, activeElapsedMs);
   if (splitEvent) {
     ctx.splits.push(splitEvent);
   }
@@ -492,7 +532,7 @@ function processFix(ctx: ReplayContext, fix: FixLogEntry, index: number): void {
       ? 0
       : haversineMeters(ctx.lastAccepted.lat, ctx.lastAccepted.lon, fix.lat, fix.lon);
   // Never accumulate straight-line distance across a manual pause boundary (§3.2).
-  const stepDistance = crossedManualPause ? 0 : rawDistance;
+  let stepDistance = crossedManualPause ? 0 : rawDistance;
 
   // Auto-pause is checked before stationary/min-distance filters, like the
   // legacy service: a stationary stop is detected from incoming valid fixes
@@ -500,15 +540,26 @@ function processFix(ctx: ReplayContext, fix: FixLogEntry, index: number): void {
   // Swimming is exempt: open-water GPS speed is noisy and a swimmer's slow
   // laps would otherwise false-trigger auto-pause (and freeze moving time).
   const speed = computeSpeed(fix, crossedManualPause ? null : ctx.lastAccepted, stepDistance);
-  const isAutoPaused =
-    ctx.isSwimming || crossedManualPause ? false : handleAutoPause(ctx, fix, speed);
-  if (isAutoPaused) {
+  const autoPauseOutcome =
+    ctx.isSwimming || crossedManualPause
+      ? { isPaused: false, justResumed: false }
+      : handleAutoPause(ctx, fix, speed);
+  if (autoPauseOutcome.isPaused) {
     ctx.autoPausedCount += 1;
     ctx.lastAccepted = fix;
     return;
   }
+  if (autoPauseOutcome.justResumed) {
+    stepDistance = 0;
+  }
 
-  const postReason = postAutoPauseFilterReason(fix, ctx.lastAccepted, ctx.filterOptions, ctx.meta);
+  const postReason = postAutoPauseFilterReason(
+    fix,
+    ctx.lastAccepted,
+    ctx.filterOptions,
+    ctx.meta,
+    crossedManualPause || autoPauseOutcome.justResumed
+  );
   if (postReason !== null) {
     ctx.rejected.push({ index, reason: postReason });
     return;

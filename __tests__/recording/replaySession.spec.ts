@@ -453,4 +453,83 @@ describe('buildRecordedActivity', () => {
     expect(activity.distance).toBe(replay.stats.distanceMeters);
     expect(activity.average_speed).toBe(replay.stats.averageSpeedMetersPerSec);
   });
+
+  it('uses meta.deviceUtcOffsetSeconds instead of save-time timezone offset (BUG-9)', () => {
+    const startUtcMs = Date.UTC(2026, 6, 15, 8, 30, 0); // 08:30 UTC
+    const meta = makeMeta({
+      startedAtUtcMs: startUtcMs,
+      endedAtUtcMs: startUtcMs + 600_000,
+      deviceUtcOffsetSeconds: 7200 // UTC+2 -> 10:30 local
+    });
+    const replay = replaySession(meta, [
+      fix({ t: startUtcMs, lat: 45.0, lon: 6.0 }),
+      fix({ t: startUtcMs + 3000, lat: 45.0001, lon: 6.0 })
+    ]);
+
+    const activity = buildRecordedActivity({ meta, replay, name: 'Morning Run' });
+
+    expect(activity.utc_offset).toBe(7200);
+    expect(activity.local_date).toBe('2026-07-15');
+    expect(activity.local_time).toBe('10:30:00');
+    expect(activity.start_date_local).toBe('2026-07-15T10:30:00Z');
+  });
+});
+
+describe('replaySession GPS hardening regressions', () => {
+  it('does not count phantom climb when pressure arrives with no GPS altitude (BUG-3)', () => {
+    const fixes = [
+      fix({ t: 1_000_000, lat: 45.0, lon: 6.0, ele: null, pressure: 960.0 }),
+      fix({ t: 1_003_000, lat: 45.0001, lon: 6.0, ele: null, pressure: 960.0 })
+    ];
+    const result = replaySession(makeMeta(), fixes);
+    expect(result.stats.elevationGainMeters).toBe(0);
+    expect(result.stats.elevationLossMeters).toBe(0);
+  });
+
+  it('clamps stale cached fix timestamps to non-negative relative seconds (BUG-5)', () => {
+    const meta = makeMeta({ startedAtUtcMs: 1_000_000, endedAtUtcMs: 1_010_000 });
+    const fixes = [
+      fix({ t: 997_000, lat: 45.0, lon: 6.0 }),
+      fix({ t: 1_003_000, lat: 45.0001, lon: 6.0 })
+    ];
+    const result = replaySession(meta, fixes);
+    expect(result.stream.time?.data[0]).toBe(0);
+    expect(result.stream.time?.data[1]).toBe(3);
+  });
+
+  it('resets altitude anchor and applies dual-threshold hysteresis on auto-pause resume (BUG-4 / GAP-4)', () => {
+    // Walking profile: stationarySpeedThreshold = 0.4 m/s -> exit threshold = 0.6 m/s
+    const meta = makeMeta({ profile: 'walking', endedAtUtcMs: 1_020_000 });
+    const fixes = [
+      fix({ t: 1_000_000, lat: 45.0, lon: 6.0, ele: 100, speed: 1.2 }),
+      fix({ t: 1_003_000, lat: 45.0001, lon: 6.0, ele: 100, speed: 0.1 }),
+      fix({ t: 1_007_000, lat: 45.0001, lon: 6.0, ele: 100, speed: 0.1 }), // auto-paused
+      fix({ t: 1_010_000, lat: 45.00012, lon: 6.0, ele: 120, speed: 0.5 }), // below 0.6 exit -> stays paused
+      fix({ t: 1_014_000, lat: 45.0003, lon: 6.0, ele: 120, speed: 1.2 }) // exits auto-pause; anchor reset, stepDistance = 0
+    ];
+    const result = replaySession(meta, fixes);
+    expect(result.autoPausedCount).toBe(2);
+    expect(result.stats.elevationGainMeters).toBe(0);
+    // Distance before pause (~11.1 m) without teleporting the auto-pause displacement
+    expect(result.stats.distanceMeters).toBeLessThan(15);
+  });
+
+  it('excludes manual pause duration from split pace timing (BUG-8)', () => {
+    const meta = makeMeta({
+      profile: 'running',
+      startedAtUtcMs: 1_000_000,
+      endedAtUtcMs: 1_360_000,
+      pauses: [{ startUtcMs: 1_010_000, endUtcMs: 1_310_000 }] // 5 min manual pause
+    });
+    const fixes = [
+      fix({ t: 1_000_000, lat: 45.0, lon: 6.0, speed: 3.0 }),
+      fix({ t: 1_005_000, lat: 45.0005, lon: 6.0, speed: 3.0 }), // ~55.6 m
+      fix({ t: 1_315_000, lat: 45.0005, lon: 6.0, speed: 3.0 }), // resume after 5 min pause
+      fix({ t: 1_325_000, lat: 45.001, lon: 6.0, speed: 3.0 }) // ~55.6 m -> crosses 100m split
+    ];
+    const result = replaySession(meta, fixes, 0, [], 100);
+    expect(result.splits).toHaveLength(1);
+    // Active elapsed at 1_325_000 = 325s - 300s pause = 25s (25_000 ms), NOT 325_000 ms
+    expect(result.splits[0].splitDurationMs).toBe(25_000);
+  });
 });
