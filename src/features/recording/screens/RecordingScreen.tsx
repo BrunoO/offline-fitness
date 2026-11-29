@@ -1,6 +1,6 @@
 import { ResolvedTheme, useTheme } from '@/theme';
 import { SPACING, METERS_PER_KILOMETER, createStyles } from './RecordingScreen.styles';
-import React, { JSX, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { JSX, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -188,6 +188,26 @@ const navigateToActivityDetails = (
   }
 };
 
+const useKeepAwakeWhileLive = (
+  isLive: boolean,
+  isLowResourceMode: boolean,
+  onNotLive: () => void
+): void => {
+  useEffect(() => {
+    if (isLive && !isLowResourceMode) {
+      void activateKeepAwakeAsync();
+    } else {
+      if (!isLive) {
+        onNotLive();
+      }
+      void deactivateKeepAwake();
+    }
+    return () => {
+      void deactivateKeepAwake();
+    };
+  }, [isLive, isLowResourceMode, onNotLive]);
+};
+
 export interface RecordingScreenProps {
   readonly navigation?: { navigate: (route: string, params?: unknown) => void };
 }
@@ -219,6 +239,7 @@ export function RecordingScreen({
     splits = [],
     heartRateSummary,
     lastSplit,
+    isLowResourceMode = false,
     error,
     isBusy,
     isSaving,
@@ -258,18 +279,8 @@ export function RecordingScreen({
     };
   }, [state.phase]);
 
-  // Keep the screen awake only while a session is live, and unlock when no longer live.
-  useEffect(() => {
-    if (isLive) {
-      void activateKeepAwakeAsync();
-    } else {
-      setIsScreenLocked(false);
-      void deactivateKeepAwake();
-    }
-    return () => {
-      void deactivateKeepAwake();
-    };
-  }, [isLive]);
+  const unlockScreen = useCallback(() => setIsScreenLocked(false), []);
+  useKeepAwakeWhileLive(isLive, isLowResourceMode, unlockScreen);
 
   // Automatically lock screen when a new recording session begins.
   const prevPhaseRef = useRef(state.phase);
@@ -341,7 +352,7 @@ export function RecordingScreen({
           styles={styles}
           theme={theme}
         />
-        <HeartRateCard />
+        {isLowResourceMode ? null : <HeartRateCard />}
 
         <LiveStatsCard
           liveStats={liveStats}

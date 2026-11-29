@@ -70,6 +70,7 @@ export function SettingsModal({
   const [splitsAudioEnabled, setSplitsAudioEnabled] = React.useState(true);
   const [splitsHapticEnabled, setSplitsHapticEnabled] = React.useState(true);
   const [splitsInterval, setSplitsInterval] = React.useState(1000);
+  const [lowResourceMode, setLowResourceMode] = React.useState(false);
   const { globalActivities, totalActivitiesStored, setTotalActivitiesStored, setGlobalActivities } =
     useActivitiesContext();
   const [streamStatus, setStreamStatus] = React.useState<{
@@ -119,10 +120,11 @@ export function SettingsModal({
         const size = await GpsTracker.getStorageSize();
         const caps = await GpsTracker.getCapabilities();
         const nativeReports = await GpsTracker.listCrashReports().catch(() => []);
-        const [audio, haptic, interval] = await Promise.all([
+        const [audio, haptic, interval, lowResource] = await Promise.all([
           AsyncStorage.getItem('splitsAudioEnabled'),
           AsyncStorage.getItem('splitsHapticEnabled'),
-          AsyncStorage.getItem('splitsIntervalMeters')
+          AsyncStorage.getItem('splitsIntervalMeters'),
+          AsyncStorage.getItem('recordingLowResourceMode')
         ]);
         if (isMounted) {
           setSessionCount(sessions.length);
@@ -132,6 +134,7 @@ export function SettingsModal({
           if (audio !== null) setSplitsAudioEnabled(audio === 'true');
           if (haptic !== null) setSplitsHapticEnabled(haptic === 'true');
           if (interval !== null) setSplitsInterval(Number.parseInt(interval, 10) || 1000);
+          if (lowResource !== null) setLowResourceMode(lowResource === 'true');
         }
       } catch (_cause) {
         // The module may be unavailable (iOS stub, stale dev client).
@@ -194,6 +197,11 @@ export function SettingsModal({
   const handleToggleHaptic = React.useCallback((value: boolean) => {
     setSplitsHapticEnabled(value);
     void AsyncStorage.setItem('splitsHapticEnabled', String(value));
+  }, []);
+
+  const handleToggleLowResourceMode = React.useCallback((value: boolean) => {
+    setLowResourceMode(value);
+    void AsyncStorage.setItem('recordingLowResourceMode', String(value));
   }, []);
 
   const handleIntervalChange = React.useCallback((value: number) => {
@@ -393,6 +401,22 @@ export function SettingsModal({
               <Text style={styles.requestButtonLabel}>{batteryButtonLabel}</Text>
             </Pressable>
 
+            <Text style={styles.sectionTitle}>Low-resource recording mode</Text>
+            <Text style={styles.sectionNote}>
+              For older or low-RAM phones. Lets the screen sleep, relaxes GPS to 3 s, skips NMEA,
+              barometer, live slope/splits, and hides BLE heart rate unless already connected.
+            </Text>
+            <View style={styles.diagnosticsRow}>
+              <Text style={styles.diagnosticsLabel}>Enable low-resource mode</Text>
+              <Switch
+                accessibilityLabel="Enable low-resource recording mode"
+                value={lowResourceMode}
+                onValueChange={handleToggleLowResourceMode}
+                trackColor={{ false: theme.border, true: theme.primary }}
+                thumbColor={theme.onPrimary}
+              />
+            </View>
+
             <Text style={styles.sectionTitle}>Recording splits</Text>
             <Text style={styles.sectionNote}>
               Audio/haptic announcements at each split milestone. Distance is always recorded; these
@@ -404,7 +428,7 @@ export function SettingsModal({
                 value={splitsAudioEnabled}
                 onValueChange={handleToggleAudio}
                 trackColor={{ false: theme.border, true: theme.primary }}
-                thumbColor={splitsAudioEnabled ? theme.onPrimary : theme.surfaceSunken}
+                thumbColor={theme.onPrimary}
               />
             </View>
             <View style={styles.diagnosticsRow}>
@@ -413,7 +437,7 @@ export function SettingsModal({
                 value={splitsHapticEnabled}
                 onValueChange={handleToggleHaptic}
                 trackColor={{ false: theme.border, true: theme.primary }}
-                thumbColor={splitsHapticEnabled ? theme.onPrimary : theme.surfaceSunken}
+                thumbColor={theme.onPrimary}
               />
             </View>
             <Text style={styles.sectionNote}>Split interval</Text>

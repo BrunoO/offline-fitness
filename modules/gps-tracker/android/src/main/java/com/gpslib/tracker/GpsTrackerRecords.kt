@@ -22,6 +22,9 @@ class CaptureOptionsRecord : Record {
 
     @Field
     var useBarometer: Boolean = false
+
+    @Field
+    var lowPowerMode: Boolean = false
 }
 
 class RecordingOptionsRecord : Record {

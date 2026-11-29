@@ -14,6 +14,11 @@ import type {
 import { GpsTracker, gpsTrackerEvents } from '../services/gpsTracker';
 import { buildRecordedActivity } from '../services/buildRecordedActivity';
 import { PROFILE_CAPTURE_OPTIONS, saveLastRecordingProfile } from '../services/profiles';
+import {
+  applyLowResourceCaptureOptions,
+  loadLowResourceRecordingMode,
+  LOW_RESOURCE_UI_THROTTLE_MS
+} from '../services/lowResourceMode';
 import { replaySession } from '../services/replaySession';
 import { LiveSlopeCalculator, PROFILE_STATIONARY_SPEED } from '../services/slope';
 import { SplitDetector } from '../services/splits';
@@ -40,6 +45,7 @@ export interface UseRecordingResult {
   splits?: SplitEvent[];
   heartRateSummary: { average: number; max: number } | null;
   lastSplit: SplitEvent | null;
+  isLowResourceMode?: boolean;
   error: string | null;
   isBusy: boolean;
   isSaving: boolean;
@@ -318,6 +324,32 @@ export function useRecording(): UseRecordingResult {
     };
   }, []);
 
+  const [isLowResourceMode, setIsLowResourceMode] = useState<boolean>(false);
+  const isLowResourceModeRef = useRef<boolean>(false);
+  const lastUiEmitWallMsRef = useRef<number>(0);
+
+  useEffect(() => {
+    let isMounted = true;
+    const refreshLowResourceMode = () => {
+      void loadLowResourceRecordingMode().then(enabled => {
+        if (isMounted) {
+          isLowResourceModeRef.current = enabled;
+          setIsLowResourceMode(enabled);
+        }
+      });
+    };
+    refreshLowResourceMode();
+    const sub = AppState.addEventListener('change', nextAppState => {
+      if (nextAppState === 'active') {
+        refreshLowResourceMode();
+      }
+    });
+    return () => {
+      isMounted = false;
+      sub.remove();
+    };
+  }, []);
+
   const [isAppActive, setIsAppActive] = useState<boolean>(
     () => (AppState.currentState ?? 'active') === 'active'
   );
@@ -339,23 +371,25 @@ export function useRecording(): UseRecordingResult {
     };
   }, []);
 
-  // Keep the hero elapsed timer ticking every second while recording in the
-  // foreground, even before the first GPS fix arrives or between GPS fixes.
-  // Paused while backgrounded so Hermes/React do not wake every second.
+  // Keep the hero elapsed timer ticking while recording in the foreground,
+  // even before the first GPS fix arrives or between GPS fixes.
+  // Paused while backgrounded and slowed to 3 s in low-resource mode.
   useEffect(() => {
     if (!isAppActive || state.phase !== 'recording' || state.startedAtUtcMs === undefined) {
       return;
     }
     const startedAtUtcMs = state.startedAtUtcMs;
+    const tickIntervalMs = isLowResourceMode ? LOW_RESOURCE_UI_THROTTLE_MS : TIMER_TICK_MS;
+    const freshnessMs = isLowResourceMode ? LOW_RESOURCE_UI_THROTTLE_MS - 50 : FIX_FRESHNESS_MS;
     const intervalId = setInterval(() => {
-      if (Date.now() - lastFixWallMsRef.current >= FIX_FRESHNESS_MS) {
+      if (Date.now() - lastFixWallMsRef.current >= freshnessMs) {
         setLiveStats(prev => tickLiveStats(prev, startedAtUtcMs));
       }
-    }, TIMER_TICK_MS);
+    }, tickIntervalMs);
     return () => {
       clearInterval(intervalId);
     };
-  }, [isAppActive, state.phase, state.startedAtUtcMs]);
+  }, [isAppActive, isLowResourceMode, state.phase, state.startedAtUtcMs]);
 
   useEffect(() => {
     let stateSubscription: { remove: () => void } | null = null;
@@ -371,7 +405,12 @@ export function useRecording(): UseRecordingResult {
         try {
           const meta = await GpsTracker.getSessionMeta(nextState.sessionId);
           setActiveProfile(meta.profile);
-          heartRateService.attachRecording(meta);
+          if (
+            !isLowResourceModeRef.current ||
+            heartRateService.getState().connectionState === 'connected'
+          ) {
+            heartRateService.attachRecording(meta);
+          }
         } catch (cause: unknown) {
           simpleLogger.error('Could not re-attach session on resume', cause);
         }
@@ -408,7 +447,9 @@ export function useRecording(): UseRecordingResult {
         void handleExternalStateChange(nextState);
       });
       locationSubscription = gpsTrackerEvents.addLocationListener(update => {
-        lastFixWallMsRef.current = Date.now();
+        const nowWallMs = Date.now();
+        lastFixWallMsRef.current = nowWallMs;
+        const lowResource = isLowResourceModeRef.current;
         const profile = activeProfileRef.current;
         const stationaryThreshold = profile ? (PROFILE_STATIONARY_SPEED[profile] ?? 0.4) : 0.4;
         const isCurrentlyMoving = update.speedMps != null && update.speedMps >= stationaryThreshold;
@@ -442,16 +483,29 @@ export function useRecording(): UseRecordingResult {
           lastMovingDistanceMetersRef.current
         );
 
-        slopeCalculatorRef.current ??= new LiveSlopeCalculator();
-        const slopePercent = slopeCalculatorRef.current.update(
-          update.eleM,
-          displayDistanceMeters,
-          update.t,
-          update.pressureHpa,
-          update.speedMps
-        );
-        const elevationGainM = slopeCalculatorRef.current.getElevationGain();
-        const smoothedAltitudeM = slopeCalculatorRef.current.getSmoothedAltitude();
+        const computeSlopeMetrics = (): {
+          slopePercent: number | null;
+          elevationGainM: number | null;
+          smoothedAltitudeM: number | null;
+        } => {
+          if (lowResource) {
+            return { slopePercent: null, elevationGainM: null, smoothedAltitudeM: null };
+          }
+          slopeCalculatorRef.current ??= new LiveSlopeCalculator();
+          return {
+            slopePercent: slopeCalculatorRef.current.update(
+              update.eleM,
+              displayDistanceMeters,
+              update.t,
+              update.pressureHpa,
+              update.speedMps
+            ),
+            elevationGainM: slopeCalculatorRef.current.getElevationGain(),
+            smoothedAltitudeM: slopeCalculatorRef.current.getSmoothedAltitude()
+          };
+        };
+
+        const { slopePercent, elevationGainM, smoothedAltitudeM } = computeSlopeMetrics();
         const liveMovingTimeSec = Math.round(movingTimeSecRef.current);
 
         const nextLiveStats: LiveStats = {
@@ -466,7 +520,11 @@ export function useRecording(): UseRecordingResult {
           hAccM: update.hAccM
         };
 
-        if (isAppActiveRef.current) {
+        const canEmitNow =
+          isAppActiveRef.current &&
+          (!lowResource || nowWallMs - lastUiEmitWallMsRef.current >= LOW_RESOURCE_UI_THROTTLE_MS);
+        if (canEmitNow) {
+          lastUiEmitWallMsRef.current = nowWallMs;
           setLiveStats(nextLiveStats);
         } else {
           pendingLiveStatsRef.current = nextLiveStats;
@@ -504,19 +562,32 @@ export function useRecording(): UseRecordingResult {
           return false;
         }
 
+        const lowResource = await loadLowResourceRecordingMode();
+        isLowResourceModeRef.current = lowResource;
+        setIsLowResourceMode(lowResource);
+        const capture = applyLowResourceCaptureOptions(
+          PROFILE_CAPTURE_OPTIONS[profile],
+          lowResource
+        );
+
         const meta = await GpsTracker.startRecording({
           profile,
-          capture: PROFILE_CAPTURE_OPTIONS[profile]
+          capture
         });
         setActiveProfile(profile);
         void saveLastRecordingProfile(profile);
-        heartRateService.attachRecording(meta);
-        splitDetectorRef.current = await createLiveSplitDetector(profile);
-        slopeCalculatorRef.current = new LiveSlopeCalculator(
-          profile,
-          Boolean(capabilities?.hasBarometer && PROFILE_CAPTURE_OPTIONS[profile].useBarometer)
-        );
+        if (!lowResource || heartRateService.getState().connectionState === 'connected') {
+          heartRateService.attachRecording(meta);
+        }
+        splitDetectorRef.current = lowResource ? null : await createLiveSplitDetector(profile);
+        slopeCalculatorRef.current = lowResource
+          ? null
+          : new LiveSlopeCalculator(
+              profile,
+              Boolean(capabilities?.hasBarometer && capture.useBarometer)
+            );
         lastFixWallMsRef.current = 0;
+        lastUiEmitWallMsRef.current = 0;
         movingTimeSecRef.current = 0;
         lastFixTimestampMsRef.current = null;
         lastMovingDistanceMetersRef.current = 0;
@@ -688,6 +759,7 @@ export function useRecording(): UseRecordingResult {
     splits,
     heartRateSummary,
     lastSplit,
+    isLowResourceMode,
     error,
     isBusy,
     isSaving,

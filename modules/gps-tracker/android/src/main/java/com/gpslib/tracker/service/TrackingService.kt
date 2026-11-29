@@ -196,6 +196,7 @@ class TrackingService : Service() {
                 "minDistanceM" to options.capture.minDistanceMeters,
                 "accuracyCeilingM" to options.capture.accuracyCeilingMeters,
                 "useBarometer" to options.capture.useBarometer,
+                "lowPowerMode" to options.capture.lowPowerMode,
                 "isIgnoringBatteryOptimizations" to isIgnoringBatteryOptimizations(),
                 "isPowerSaveMode" to isPowerSaveMode(),
                 "memory" to DiagnosticsCollector.memorySnapshotJson(this)
@@ -406,11 +407,21 @@ class TrackingService : Service() {
             )
         )
 
-        if (now - lastMetaWriteMs >= META_WRITE_INTERVAL_MS) {
+        val metaIntervalMs = if (meta.capture.lowPowerMode) {
+            LOW_POWER_META_WRITE_INTERVAL_MS
+        } else {
+            META_WRITE_INTERVAL_MS
+        }
+        val notificationIntervalMs = if (meta.capture.lowPowerMode) {
+            LOW_POWER_NOTIFICATION_INTERVAL_MS
+        } else {
+            NOTIFICATION_INTERVAL_MS
+        }
+        if (now - lastMetaWriteMs >= metaIntervalMs) {
             storage.writeMeta(meta)
             lastMetaWriteMs = now
         }
-        if (now - lastNotificationMs >= NOTIFICATION_INTERVAL_MS) {
+        if (now - lastNotificationMs >= notificationIntervalMs) {
             updateNotification()
             lastNotificationMs = now
         }
@@ -543,8 +554,11 @@ class TrackingService : Service() {
 
     private fun startAltitude(capture: CaptureOptions) {
         stopAltitude()
-        altitudeProcessor = AltitudeProcessor(this, capture.useBarometer).also { it.start() }
-        registerNmeaListener()
+        val useBaro = capture.useBarometer && !capture.lowPowerMode
+        altitudeProcessor = AltitudeProcessor(this, useBaro).also { it.start() }
+        if (!capture.lowPowerMode) {
+            registerNmeaListener()
+        }
     }
 
     private fun stopAltitude() {
@@ -870,7 +884,9 @@ class TrackingService : Service() {
         private const val REQUEST_CODE_STOP = 103
 
         private const val META_WRITE_INTERVAL_MS = 5000L
+        private const val LOW_POWER_META_WRITE_INTERVAL_MS = 30_000L
         private const val NOTIFICATION_INTERVAL_MS = 5000L
+        private const val LOW_POWER_NOTIFICATION_INTERVAL_MS = 15_000L
         private const val GPS_CHECK_INTERVAL_MS = 5000L
         private const val GPS_LOST_THRESHOLD_MS = 10_000L
         private const val HEARTBEAT_INTERVAL_MS = 60_000L

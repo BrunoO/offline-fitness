@@ -188,7 +188,8 @@ class GpsTrackerModule : Module() {
                 intervalMs = options.capture.intervalMs.toLong(),
                 minDistanceMeters = options.capture.minDistanceM.toFloat(),
                 accuracyCeilingMeters = options.capture.accuracyCeilingM.toFloat(),
-                useBarometer = options.capture.useBarometer
+                useBarometer = options.capture.useBarometer,
+                lowPowerMode = options.capture.lowPowerMode
             )
             withService(promise) { service ->
                 promise.resolve(
@@ -495,7 +496,8 @@ private fun RecordingMeta.toMap(): Map<String, Any?> = mapOf(
         "intervalMs" to capture.intervalMs,
         "minDistanceM" to capture.minDistanceMeters.toDouble(),
         "accuracyCeilingM" to capture.accuracyCeilingMeters.toDouble(),
-        "useBarometer" to capture.useBarometer
+        "useBarometer" to capture.useBarometer,
+        "lowPowerMode" to capture.lowPowerMode
     ),
     "pauses" to pauses.map { pause ->
         mapOf("startUtcMs" to pause.startUtcMs, "endUtcMs" to pause.endUtcMs)

@@ -11,7 +11,8 @@ data class CaptureOptions(
     val intervalMs: Long,
     val minDistanceMeters: Float,
     val accuracyCeilingMeters: Float,
-    val useBarometer: Boolean
+    val useBarometer: Boolean,
+    val lowPowerMode: Boolean = false
 )
 
 /** A recording request: which profile the user picked, and how to capture. */

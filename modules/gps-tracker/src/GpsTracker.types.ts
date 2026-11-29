@@ -25,6 +25,8 @@ export interface CaptureOptions {
   /** Fixes with a worse horizontal accuracy are logged as rejected. */
   accuracyCeilingM: number;
   useBarometer: boolean;
+  /** Optional reduced-resource mode: skips NMEA/barometer and throttles disk/notification writes. */
+  lowPowerMode?: boolean;
 }
 
 export interface RecordingOptions {

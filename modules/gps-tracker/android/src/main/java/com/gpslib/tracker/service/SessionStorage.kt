@@ -125,6 +125,7 @@ class SessionStorage(private val context: Context) {
             .put("minDistanceM", meta.capture.minDistanceMeters.toDouble())
             .put("accuracyCeilingM", meta.capture.accuracyCeilingMeters.toDouble())
             .put("useBarometer", meta.capture.useBarometer)
+            .put("lowPowerMode", meta.capture.lowPowerMode)
 
         val pauses = JSONArray()
         meta.pauses.forEach { pause ->
@@ -155,7 +156,8 @@ class SessionStorage(private val context: Context) {
             intervalMs = captureJson.optLong("intervalMs", 1000L),
             minDistanceMeters = captureJson.optDouble("minDistanceM", 0.0).toFloat(),
             accuracyCeilingMeters = captureJson.optDouble("accuracyCeilingM", 50.0).toFloat(),
-            useBarometer = captureJson.optBoolean("useBarometer", false)
+            useBarometer = captureJson.optBoolean("useBarometer", false),
+            lowPowerMode = captureJson.optBoolean("lowPowerMode", false)
         )
 
         val pausesJson = json.optJSONArray("pauses") ?: JSONArray()
