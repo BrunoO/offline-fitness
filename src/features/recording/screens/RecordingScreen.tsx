@@ -20,6 +20,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { NavigationContext } from '@react-navigation/native';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useRecording } from '../hooks/useRecording';
+import { GpsTracker } from '@/features/recording';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { HeartRateCard } from '@/features/heart-rate';
 import { STACK_ROUTES } from '@/constants';
 import type {
@@ -311,8 +313,52 @@ export function RecordingScreen({
     prevPhaseRef.current = state.phase;
   }, [state.phase]);
 
+  const BATTERY_EXEMPTION_PROMPT_KEY = 'recordingBatteryExemptionPrompted';
+
   const handleStart = async () => {
     try {
+      // Warn once when the device reports that the app is not exempt from
+      // battery optimization: on OEM ROMs (OPPO/ColorOS, Xiaomi, ...) the
+      // standard Android exemption API is often ignored, which is a common
+      // cause of mid-recording kills. The prompt is shown only once so it
+      // does not block every recording.
+      const notExempt = capabilities !== null && capabilities.canExemptBattery === false;
+      if (notExempt) {
+        let alreadyPrompted = false;
+        try {
+          alreadyPrompted = (await AsyncStorage.getItem(BATTERY_EXEMPTION_PROMPT_KEY)) === 'true';
+        } catch {
+          alreadyPrompted = false;
+        }
+        if (!alreadyPrompted) {
+          const proceed = await new Promise<boolean>(resolve => {
+            Alert.alert(
+              'Battery optimization',
+              'This device may kill the recording in the background. For reliable long recordings, disable battery optimization for Offline Fitness in system settings.',
+              [
+                {
+                  text: 'Open settings',
+                  onPress: () => {
+                    void GpsTracker.requestIgnoreBatteryOptimization();
+                    resolve(true);
+                  }
+                },
+                { text: 'Start anyway', onPress: () => resolve(true) },
+                { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) }
+              ]
+            );
+          });
+          try {
+            await AsyncStorage.setItem(BATTERY_EXEMPTION_PROMPT_KEY, 'true');
+          } catch {
+            // Non-fatal: prompt may repeat, but recording still proceeds.
+          }
+          if (!proceed) {
+            return;
+          }
+        }
+      }
+
       const started = await start(profile);
       if (started !== false) {
         setIsScreenLocked(true);
