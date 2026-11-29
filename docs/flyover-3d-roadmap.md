@@ -51,6 +51,11 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
 - [ ] **One-tap 3D Highlight Snapshot (Theater Mode)**
   - Capture the 3D scene with a minimal local stats overlay (title, distance, elevation gain, summit altitude) and save to the device photo library (100% local, no social backend).
 
+- [ ] **Track-aware optimal camera preset**
+  - Predetermine the best 3D camera (tilt/range/speed) by analyzing the track: distance, elevation gain, max/avg grade, bounding-box aspect ratio, and a "relief score" (gain/distance).
+  - Heuristic mapping: short/steep or rugged tracks → chase (close, steep tilt); long flat rides → helicopter (wide, oblique); mountainous → more oblique + wider range; mixed → drone default.
+  - Could auto-select the starting preset and seed the terrain-reactive camera baseline, while still letting the user cycle presets manually.
+
 - [ ] **3D glTF/GLB Avatar (`GoogleMap3D.addModel`)** *(blocked on SDK)*
   - Render a 3D cyclist/runner/hiker model at the leading edge once `play-services-maps3d` supports smooth in-place position/heading updates without fade remanence.
 
