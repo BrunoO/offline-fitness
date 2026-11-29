@@ -146,12 +146,10 @@ class GoogleMap3DContainer(
     // Always create a fresh Map3DView. The shared view reuse approach was
     // abandoned because getMap3DViewAsync only fires once per view instance,
     // and reusing caused "child already has a parent" crashes.
-    // Ensure any existing view is detached before creating a new one.
-    val existingView = map3DView
-    if (existingView != null) {
-      (existingView.parent as? ViewGroup)?.removeView(existingView)
-      map3DView = null
-    }
+    // Remove ALL existing child views to prevent "child already has a parent"
+    // crashes when React Native recycles this container instance.
+    removeAllViews()
+    map3DView = null
 
     // Create a fresh Map3DView.
     val view = Map3DView(hostContext, Map3DMode.HYBRID)
@@ -1308,83 +1306,6 @@ class GoogleMap3DContainer(
     private const val MIN_SUMMIT_SEPARATION_METERS = 100.0
 
     private var activeInstance: GoogleMap3DContainer? = null
-    private var sharedMap3DView: Map3DView? = null
-    private var sharedGoogleMap3D: GoogleMap3D? = null
-    private var sharedHostActivity: WeakReference<Activity>? = null
-    private var sharedLifecycleContext: WeakReference<ReactContext>? = null
-    private var sharedLifecycleListener: LifecycleEventListener? = null
-    private val sharedMainHandler = Handler(Looper.getMainLooper())
-
-    private fun ensureSharedLifecycleListener(rc: ReactContext) {
-      if (sharedLifecycleListener != null && sharedLifecycleContext?.get() === rc) {
-        return
-      }
-      unregisterSharedLifecycleListener()
-      val listener = object : LifecycleEventListener {
-        override fun onHostResume() {
-          // Active container resumes the view when mounted; detached views stay paused until reused.
-        }
-
-        override fun onHostPause() {
-          // Detached shared views are already paused/stopped on detach.
-        }
-
-        override fun onHostDestroy() {
-          sharedMainHandler.post {
-            if (activeInstance != null) return@post
-            disposeSharedMapView()
-          }
-        }
-      }
-      rc.addLifecycleEventListener(listener)
-      sharedLifecycleContext = WeakReference(rc)
-      sharedLifecycleListener = listener
-    }
-
-    private fun unregisterSharedLifecycleListener() {
-      val listener = sharedLifecycleListener
-      val rc = sharedLifecycleContext?.get()
-      sharedLifecycleListener = null
-      sharedLifecycleContext = null
-      if (listener != null && rc != null) {
-        try {
-          rc.removeLifecycleEventListener(listener)
-        } catch (e: Exception) {
-          Log.w(TAG, "Error removing shared lifecycle listener", e)
-        }
-      }
-    }
-
-    private fun isReusableSharedView(currentHostContext: Context): Boolean {
-      val viewActivity = sharedHostActivity?.get()
-      val currentActivity = currentHostContext as? Activity
-      if (viewActivity != null && (viewActivity.isDestroyed || viewActivity.isFinishing)) {
-        return false
-      }
-      if (viewActivity != null && currentActivity != null && viewActivity !== currentActivity) {
-        return false
-      }
-      if (currentActivity != null && sharedHostActivity != null && viewActivity == null) {
-        return false
-      }
-      return true
-    }
-
-    private fun disposeSharedMapView() {
-      val view = sharedMap3DView
-      sharedMap3DView = null
-      sharedGoogleMap3D = null
-      sharedHostActivity = null
-      unregisterSharedLifecycleListener()
-      if (view != null) {
-        try {
-          (view.parent as? ViewGroup)?.removeView(view)
-          view.onDestroy()
-        } catch (e: Exception) {
-          Log.w(TAG, "Error disposing stale shared Map3DView", e)
-        }
-      }
-    }
 
     private fun releaseExistingActiveInstance(except: GoogleMap3DContainer) {
       val existing = activeInstance
