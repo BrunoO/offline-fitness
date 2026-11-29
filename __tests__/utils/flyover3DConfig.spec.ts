@@ -1,7 +1,8 @@
 import {
   NEXT_3D_CAMERA_PRESET,
   resolve3DCameraParams,
-  resolveSport3DProfile
+  resolveSport3DProfile,
+  resolveOptimalCameraPreset
 } from '@/utils/flyover3DConfig';
 
 describe('flyover3DConfig', () => {
@@ -44,5 +45,30 @@ describe('flyover3DConfig', () => {
     expect(NEXT_3D_CAMERA_PRESET.drone).toBe('helicopter');
     expect(NEXT_3D_CAMERA_PRESET.helicopter).toBe('chase');
     expect(NEXT_3D_CAMERA_PRESET.chase).toBe('drone');
+  });
+
+  describe('resolveOptimalCameraPreset', () => {
+    it('picks helicopter for mountainous/high-relief tracks', () => {
+      // 500m gain over 5km = 10% relief
+      expect(resolveOptimalCameraPreset('Hike', 5_000, 500)).toBe('helicopter');
+    });
+
+    it('picks helicopter for very long outings', () => {
+      expect(resolveOptimalCameraPreset('Ride', 40_000, 200)).toBe('helicopter');
+    });
+
+    it('picks drone for moderate relief', () => {
+      // 3% relief
+      expect(resolveOptimalCameraPreset('Run', 10_000, 300)).toBe('drone');
+    });
+
+    it('picks chase for flat/gentle tracks', () => {
+      expect(resolveOptimalCameraPreset('Walk', 5_000, 10)).toBe('chase');
+    });
+
+    it('falls back gracefully for missing/invalid data', () => {
+      expect(resolveOptimalCameraPreset(undefined, 0, 0)).toBe('chase');
+      expect(resolveOptimalCameraPreset('Run', NaN, 100)).toBe('chase');
+    });
   });
 });

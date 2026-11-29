@@ -30,7 +30,8 @@ import {
   Flyover3DCameraPreset,
   NEXT_3D_CAMERA_PRESET,
   resolve3DCameraParams,
-  resolveSport3DProfile
+  resolveSport3DProfile,
+  resolveOptimalCameraPreset
 } from '../utils/flyover3DConfig';
 
 const NEXT_MAP_TYPE: Partial<Record<MapType, MapType>> = {
@@ -691,6 +692,7 @@ export function FlyoverScreen() {
   const [mapMode3D, setMapMode3D] = useState<Map3DModeType>('HYBRID');
   const [cameraMode, setCameraMode] = useState<FlyoverCameraMode>('follow');
   const [cameraPreset3D, setCameraPreset3D] = useState<Flyover3DCameraPreset>('helicopter');
+  const [cameraPresetManuallyChosen, setCameraPresetManuallyChosen] = useState(false);
   const [isTheaterMode, setIsTheaterMode] = useState(false);
   const [forceCameraTick, setForceCameraTick] = useState(0);
   const [isPlaying3D, setIsPlaying3D] = useState(false);
@@ -797,6 +799,7 @@ export function FlyoverScreen() {
 
   const handleCycleCamera = useCallback(() => {
     if (renderMode === '3d') {
+      setCameraPresetManuallyChosen(true);
       setCameraPreset3D(current => NEXT_3D_CAMERA_PRESET[current]);
       return;
     }
@@ -810,7 +813,42 @@ export function FlyoverScreen() {
   const title = route.params?.title ?? 'Route Flyover';
   const activityType = route.params?.activityType ?? loadedActivityType;
   const hasValidTrack = Boolean(stream && stream.coordinates.length >= 2);
+
+  // Reset the manual-preset flag when switching activities so the heuristic
+  // can re-run for the new track.
+  useEffect(() => {
+    setCameraPresetManuallyChosen(false);
+  }, [route.params?.activityId]);
   const mapTypeLabel = renderMode === '3d' ? mapMode3D.toLowerCase() : mapType25D;
+  const elevationGainMeters = useMemo(() => {
+    const alt = stream?.altitude ?? [];
+    let gain = 0;
+    for (let i = 1; i < alt.length; i++) {
+      const d = alt[i] - alt[i - 1];
+      if (Number.isFinite(d) && d > 0) gain += d;
+    }
+    return gain;
+  }, [stream]);
+
+  // Auto-select the 3D camera preset from track characteristics (relief) once,
+  // unless the user has manually cycled presets.
+  useEffect(() => {
+    if (cameraPresetManuallyChosen) return;
+    if (!stream || playback.totalDistanceMeters <= 0) return;
+    const optimal = resolveOptimalCameraPreset(
+      activityType,
+      playback.totalDistanceMeters,
+      elevationGainMeters
+    );
+    setCameraPreset3D(optimal);
+  }, [
+    stream,
+    playback.totalDistanceMeters,
+    elevationGainMeters,
+    activityType,
+    cameraPresetManuallyChosen
+  ]);
+
   const sport3DProfile = resolveSport3DProfile(activityType, playback.totalDistanceMeters);
   const camera3D = resolve3DCameraParams(sport3DProfile, cameraPreset3D);
   const showChrome = !isTheaterMode;

@@ -107,6 +107,30 @@ export function resolveSport3DProfile(
 /**
  * Combines the sport profile with the user's chosen 3D camera preset.
  */
+/**
+ * Heuristic: pick the 3D camera preset that best frames the terrain/relief
+ * of this activity. Falls back to 'helicopter' for unknown/missing data.
+ */
+export function resolveOptimalCameraPreset(
+  activityType: string | undefined,
+  trackDistanceMeters: number,
+  elevationGainMeters: number
+): Flyover3DCameraPreset {
+  const dist = Number.isFinite(trackDistanceMeters) ? Math.max(0, trackDistanceMeters) : 0;
+  const gain = Number.isFinite(elevationGainMeters) ? Math.max(0, elevationGainMeters) : 0;
+  const reliefScore = dist > 0 ? gain / dist : 0;
+
+  // Very long outings benefit from a wider, more oblique frame to keep
+  // the whole route and its terrain context visible.
+  if (dist >= 30_000) return 'helicopter';
+  // Rugged / mountainous tracks: oblique + wide to read the relief.
+  if (reliefScore >= 0.06) return 'helicopter';
+  // Moderate relief: balanced drone framing.
+  if (reliefScore >= 0.02) return 'drone';
+  // Flat / gentle tracks: closer chase framing keeps the route engaging.
+  return 'chase';
+}
+
 export function resolve3DCameraParams(
   profile: Sport3DProfile,
   preset: Flyover3DCameraPreset
