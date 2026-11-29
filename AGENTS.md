@@ -246,6 +246,7 @@ These areas are particularly sensitive - be extra careful when modifying:
 - **Heart-rate (Polar H10)** (`modules/heart-rate/` + `features/heart-rate/`) - BLE scanning/connection, notification parsing with bounds checks, session HR logging, replay alignment. Permissions live in the module manifest; iOS is a stub.
 - **Calendar components** (`ActivityCalendarPeriod`) - Complex state and performance optimizations
 - **MiniMap component** - Navigation lifecycle issues, platform-specific behavior
+- **Google Maps 3D flyover (view lifecycle)** - Each flyover creates a fresh `Map3DView`. The shared-view reuse approach was abandoned because `getMap3DViewAsync` only fires once per view instance, and reuse caused "child already has a parent" crashes. The `releaseExistingActiveInstance` uses a strong reference (not WeakReference) to ensure the old container is always found and destroyed before creating a new view. Never reintroduce shared view reuse without solving the `getMap3DViewAsync` callback limitation. See `docs/flyover-3d-review-2026-11-28.md` § "Shared-view reuse invariants".
 
 ## Code Style & Patterns
 
