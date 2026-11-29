@@ -1,6 +1,5 @@
 package com.gpslib.tracker.service
 
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -59,7 +58,7 @@ class TrackingService : Service() {
 
     private var lastLocation: Location? = null
     private var distanceMeters = 0.0
-    private var movingTimeSec = 0L
+    private var movingTimeMs = 0L
     private var fixCount = 0
     private var lastMetaWriteMs = 0L
     private var lastNotificationMs = 0L
@@ -86,7 +85,9 @@ class TrackingService : Service() {
     /**
      * The module starts the service with `startForegroundService`, so the
      * notification has to be up within a few seconds - even before a session
-     * exists. `START_STICKY` keeps the service alive across a process kill.
+     * exists. If Android restarts a killed service with a null intent while no
+     * in-memory session is active, stop immediately instead of stranding a
+     * zombie "Waiting to record" foreground notification (BUG-2).
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Notification action buttons (pause/resume/stop from the shade) arrive
@@ -110,10 +111,14 @@ class TrackingService : Service() {
         val phase = TrackingSession.phase
         if (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED) {
             startForegroundNotification(notificationTitle(), notificationContent())
-        } else {
-            startForegroundNotification("Recording", "Waiting to record")
+            return START_STICKY
         }
-        return START_STICKY
+        if (intent == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        startForegroundNotification("Recording", "Waiting to record")
+        return START_NOT_STICKY
     }
 
     fun startRecording(options: RecordingOptions): RecordingMeta {
@@ -147,7 +152,7 @@ class TrackingService : Service() {
         writer = FixLogWriter(storage.fixesFile(sessionId)).also { it.open() }
         lastLocation = null
         distanceMeters = 0.0
-        movingTimeSec = 0L
+        movingTimeMs = 0L
         fixCount = 0
         lastMetaWriteMs = startedAtMs
         lastNotificationMs = startedAtMs
@@ -306,14 +311,16 @@ class TrackingService : Service() {
                 if (stepMeters >= meta.capture.minDistanceMeters && !isStationaryDrift(location, stepMeters, previous)) {
                     distanceMeters += stepMeters
                     lastLocation = location
-                    val dt = (location.time - previous.time).coerceAtLeast(0L) / 1000L
-                    if (dt in 1L..5L && currentSpeed != null && currentSpeed > 0f) {
-                        movingTimeSec += dt
+                    val dtMs = (location.time - previous.time).coerceAtLeast(0L)
+                    val maxStepMs = maxOf(MAX_MOVING_STEP_MS, meta.capture.intervalMs * 2L)
+                    if (dtMs in 1L..maxStepMs && currentSpeed != null && currentSpeed > 0f) {
+                        movingTimeMs += dtMs
                     }
                 }
             }
         }
 
+        val movingTimeSec = movingTimeMs / 1000L
         val liveStats = LiveStats(
             elapsedSec = elapsedSeconds(meta, now),
             movingTimeSec = movingTimeSec,
@@ -401,11 +408,40 @@ class TrackingService : Service() {
 
     private fun startProvider(capture: CaptureOptions) {
         stopProvider()
-        val selected: ILocationProvider = runCatching { FusedLocationProvider(this) }.getOrNull()
-            ?: AndroidLocationProvider(this)
-        provider = selected
+        val fused = runCatching { FusedLocationProvider(this) }.getOrNull()
+        if (fused != null) {
+            provider = fused
+            try {
+                fused.start(
+                    options = capture,
+                    onLocation = { location -> handleLocation(location) },
+                    onFailure = {
+                        // Play Services failed asynchronously; fall back to platform LocationManager.
+                        if (TrackingSession.phase == RecordingPhase.RECORDING && provider === fused) {
+                            startAndroidFallbackProvider(capture)
+                        }
+                    }
+                )
+                return
+            } catch (error: SecurityException) {
+                provider = null
+                throw LocationUnavailableException()
+            } catch (_: Exception) {
+                provider = null
+            }
+        }
+        startAndroidFallbackProvider(capture)
+    }
+
+    private fun startAndroidFallbackProvider(capture: CaptureOptions) {
+        stopProvider()
+        val fallback = AndroidLocationProvider(this)
+        provider = fallback
         try {
-            selected.start(capture) { location -> handleLocation(location) }
+            fallback.start(
+                options = capture,
+                onLocation = { location -> handleLocation(location) }
+            )
         } catch (error: SecurityException) {
             provider = null
             throw LocationUnavailableException()
@@ -446,7 +482,6 @@ class TrackingService : Service() {
         runCatching { manager.addNmeaListener(listener, null) }
     }
 
-    @SuppressLint("WakelockTimeout")
     private fun acquireWakeLock() {
         if (wakeLock == null) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -454,7 +489,7 @@ class TrackingService : Service() {
         }
         wakeLock?.let { lock ->
             if (!lock.isHeld) {
-                lock.acquire()
+                lock.acquire(WAKELOCK_TIMEOUT_MS)
             }
         }
     }
@@ -645,6 +680,8 @@ class TrackingService : Service() {
         private const val NOTIFICATION_INTERVAL_MS = 5000L
         private const val GPS_CHECK_INTERVAL_MS = 5000L
         private const val GPS_LOST_THRESHOLD_MS = 10_000L
+        private const val MAX_MOVING_STEP_MS = 5_000L
+        private const val WAKELOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
 
         private val sessionCounter = AtomicInteger(0)
     }

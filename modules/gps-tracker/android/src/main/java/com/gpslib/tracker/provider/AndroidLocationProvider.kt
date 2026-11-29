@@ -21,7 +21,11 @@ class AndroidLocationProvider(private val context: Context) : ILocationProvider 
     private var locationListener: LocationListener? = null
 
     @SuppressLint("MissingPermission")
-    override fun start(options: CaptureOptions, onLocation: (Location) -> Unit) {
+    override fun start(
+        options: CaptureOptions,
+        onLocation: (Location) -> Unit,
+        onFailure: (Exception) -> Unit
+    ) {
         stop()
 
         locationListener = object : LocationListener {
@@ -41,13 +45,18 @@ class AndroidLocationProvider(private val context: Context) : ILocationProvider 
             LocationManager.NETWORK_PROVIDER
         }
 
-        locationManager.requestLocationUpdates(
-            provider,
-            options.intervalMs,
-            options.minDistanceMeters,
-            locationListener!!,
-            Looper.getMainLooper()
-        )
+        try {
+            locationManager.requestLocationUpdates(
+                provider,
+                options.intervalMs,
+                options.minDistanceMeters,
+                locationListener!!,
+                Looper.getMainLooper()
+            )
+        } catch (error: Exception) {
+            stop()
+            onFailure(error)
+        }
     }
 
     override fun stop() {

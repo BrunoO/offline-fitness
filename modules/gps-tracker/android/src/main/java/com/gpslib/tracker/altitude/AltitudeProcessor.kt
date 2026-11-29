@@ -58,20 +58,41 @@ class AltitudeProcessor(
     }
 
     /**
-     * Reads the geoid separation out of an NMEA GGA sentence (field 11), the
-     * same way the legacy processor did.
+     * Reads the geoid separation out of an NMEA GGA sentence (field 11) after
+     * validating the optional `*XX` XOR checksum and fix-quality field (field 6).
      */
     fun onNmeaSentence(sentence: String) {
-        if (!sentence.contains("GGA")) {
+        val trimmed = sentence.trim()
+        if (!trimmed.contains("GGA")) {
             return
         }
-        val parts = sentence.split(",")
+        val body = verifyAndStripNmeaChecksum(trimmed) ?: return
+        val parts = body.split(",")
+        val fixQuality = parts.getOrNull(6)?.toIntOrNull() ?: 0
+        if (fixQuality !in 1..8) {
+            return
+        }
         if (parts.size > 11 && parts[11].isNotBlank()) {
             val parsed = parts[11].toDoubleOrNull()
-            if (parsed != null) {
+            if (parsed != null && parsed.isFinite()) {
                 geoidHeightMeters = parsed
             }
         }
+    }
+
+    private fun verifyAndStripNmeaChecksum(sentence: String): String? {
+        val starIndex = sentence.indexOf('*')
+        if (starIndex < 0) {
+            return sentence
+        }
+        val expectedHex = sentence.substring(starIndex + 1).take(2)
+        val expected = expectedHex.toIntOrNull(16) ?: return null
+        val start = if (sentence.startsWith("$")) 1 else 0
+        var computed = 0
+        for (i in start until starIndex) {
+            computed = computed xor sentence[i].code
+        }
+        return if (computed == expected) sentence.substring(0, starIndex) else null
     }
 
     fun sample(location: Location): AltitudeSample {

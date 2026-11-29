@@ -237,16 +237,14 @@ class GpsTrackerModule : Module() {
             storage().totalSizeBytes()
         }
 
-        AsyncFunction("deleteAllSessions") { promise: Promise ->
+        AsyncFunction("deleteAllSessions") {
             val phase = TrackingSession.phase
             if (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED) {
-                promise.reject(SessionActiveException(TrackingSession.meta?.sessionId))
-                return@AsyncFunction
+                throw SessionActiveException(TrackingSession.meta?.sessionId)
             }
-            withService(promise) { service ->
-                service.deleteAllSessions()
-                promise.resolve()
-            }
+            storage().deleteAll()
+            TrackingSession.clear()
+            null
         }
 
         OnStartObserving(EVENT_STATE_CHANGE) {
