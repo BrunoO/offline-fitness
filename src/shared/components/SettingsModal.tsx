@@ -1,6 +1,7 @@
 import { BackupSection } from '@/features/backup';
 import { countStreamsStatus, useActivitiesContext } from '@/features/activities';
 import { GpsTracker } from '@/features/recording/services/gpsTracker';
+import { resolveLowResourceRecordingMode } from '@/features/recording/services/lowResourceMode';
 import { PalettePicker, ResolvedTheme, useTheme } from '@/theme';
 import {
   SheetFooter,
@@ -124,7 +125,7 @@ export function SettingsModal({
           AsyncStorage.getItem('splitsAudioEnabled'),
           AsyncStorage.getItem('splitsHapticEnabled'),
           AsyncStorage.getItem('splitsIntervalMeters'),
-          AsyncStorage.getItem('recordingLowResourceMode')
+          resolveLowResourceRecordingMode()
         ]);
         if (isMounted) {
           setSessionCount(sessions.length);
@@ -134,30 +135,7 @@ export function SettingsModal({
           if (audio !== null) setSplitsAudioEnabled(audio === 'true');
           if (haptic !== null) setSplitsHapticEnabled(haptic === 'true');
           if (interval !== null) setSplitsInterval(Number.parseInt(interval, 10) || 1000);
-          if (lowResource !== null) {
-            setLowResourceMode(lowResource === 'true');
-          } else {
-            // Auto-detect for this device when the user has never set it.
-            let detected = Platform.OS === 'android' && Number(Platform.Version) <= 29;
-            try {
-              const diag = await GpsTracker.getDeviceDiagnostics();
-              const totalMemBytes = diag?.memory?.totalMemBytes;
-              if (
-                typeof totalMemBytes === 'number' &&
-                totalMemBytes > 0 &&
-                totalMemBytes < 3 * 1024 * 1024 * 1024
-              ) {
-                detected = true;
-              }
-              if (typeof diag?.sdkInt === 'number' && diag.sdkInt <= 29) {
-                detected = true;
-              }
-            } catch {
-              // Keep the platform-version heuristic.
-            }
-            setLowResourceMode(detected);
-            void AsyncStorage.setItem('recordingLowResourceMode', String(detected));
-          }
+          setLowResourceMode(lowResource);
         }
       } catch (_cause) {
         // The module may be unavailable (iOS stub, stale dev client).
