@@ -47,6 +47,17 @@ export interface PaletteDefinition {
   chartSeries: SchemeSeries;
   /** Four light tints used to band the quarters of the year-to-date chart. */
   chartTints: SchemeSeries;
+  /** Optional override for the danger/error colour (e.g. vermilion for colour-blind-safe palettes). */
+  danger?: SchemeColor;
+  /** Optional override for the reverse-direction track marker colour. */
+  chartReverse?: SchemeColor;
+  /** Optional override for the five physiological heart-rate zone colours (Z1..Z5). */
+  heartRateZones?: {
+    light: [string, string, string, string, string];
+    dark: [string, string, string, string, string];
+  };
+  /** Optional override for the speed/elevation map track gradient stops. */
+  mapTrack?: SchemeSeries;
 }
 
 /** Colours used by the log viewer. */

@@ -108,6 +108,7 @@ describe('accessibility floor', () => {
         expect(contrast(theme.primary, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.onPrimary, theme.primary)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.success, theme.surface)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(theme.danger, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.text, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.textMuted, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.textStrong, theme.primarySoft)).toBeGreaterThanOrEqual(4.5);
@@ -125,6 +126,20 @@ describe('accessibility floor', () => {
           expect(contrast(zoneColor, theme.surfaceSunken)).toBeGreaterThanOrEqual(3);
         });
       });
+    });
+  });
+
+  it('overrides red-green semantic and data tokens in the colorblind-safe palette', () => {
+    expect(isKnownPalette('colorblind')).toBe(true);
+    SCHEMES.forEach(scheme => {
+      const cb = resolveThemeById('colorblind', scheme);
+      const baseline = resolveThemeById(DEFAULT_PALETTE_ID, scheme);
+
+      expect(cb.danger).not.toBe(baseline.danger);
+      expect(cb.log.logLevel.Error).toBe(cb.danger);
+      expect(cb.chartReverse).not.toBe(baseline.chartReverse);
+      expect(cb.heartRateZones).not.toEqual(baseline.heartRateZones);
+      expect(cb.mapTrack).not.toEqual(baseline.mapTrack);
     });
   });
 

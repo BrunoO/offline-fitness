@@ -144,6 +144,7 @@ const NEUTRALS: Record<ColorScheme, NeutralTokens> = {
  */
 export function resolveTheme(palette: PaletteDefinition, scheme: ColorScheme): ResolvedTheme {
   const n = NEUTRALS[scheme];
+  const danger = palette.danger?.[scheme] ?? n.danger;
   return {
     scheme,
     paletteId: palette.id,
@@ -155,8 +156,8 @@ export function resolveTheme(palette: PaletteDefinition, scheme: ColorScheme): R
 
     success: palette.success[scheme],
     successSoft: palette.successSoft[scheme],
-    danger: n.danger,
-    dangerPressed: n.dangerPressed,
+    danger,
+    dangerPressed: palette.danger?.[scheme] ?? n.dangerPressed,
     dangerSoft: n.dangerSoft,
     dangerBorder: n.dangerBorder,
     warning: n.warning,
@@ -184,17 +185,25 @@ export function resolveTheme(palette: PaletteDefinition, scheme: ColorScheme): R
     chartGrid: n.chartGrid,
     chartAxis: n.chartAxis,
     chartComparison: n.chartComparison,
-    chartReverse: n.chartReverse,
+    chartReverse: palette.chartReverse?.[scheme] ?? n.chartReverse,
     chartZeroFill: n.chartZeroFill,
     chartZeroStroke: n.chartZeroStroke,
-    heartRateZones: n.heartRateZones,
+    heartRateZones: palette.heartRateZones?.[scheme] ?? n.heartRateZones,
 
-    mapTrack: n.mapTrack,
+    mapTrack: palette.mapTrack?.[scheme] ?? n.mapTrack,
 
     swipeReveal: n.swipeReveal,
     scrim: n.scrim,
 
-    log: n.log
+    log: palette.danger
+      ? {
+          ...n.log,
+          logLevel: {
+            ...n.log.logLevel,
+            Error: danger
+          }
+        }
+      : n.log
   };
 }
 

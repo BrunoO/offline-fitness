@@ -107,20 +107,63 @@ const crimson: PaletteDefinition = {
   }
 };
 
+/**
+ * Universal colour-blind-safe palette derived from Okabe–Ito.
+ * Replaces red–green pairs with blue/teal vs. amber/vermilion/magenta so
+ * UI accents, semantic status, charts, HR zones and map tracks stay
+ * distinguishable under deuteranopia, protanopia and tritanopia while
+ * meeting WCAG 2.1 AA contrast in both light and dark modes.
+ */
+const colorblind: PaletteDefinition = {
+  id: 'colorblind',
+  label: 'Colorblind-safe',
+  primary: { light: '#005F99', dark: '#56B4E9' },
+  primaryPressed: { light: '#004A78', dark: '#7CC6F0' },
+  primarySoft: { light: '#E6F3FA', dark: '#13293A' },
+  success: { light: '#006B76', dark: '#45C4B0' },
+  successSoft: { light: '#E6F6F7', dark: '#102B29' },
+  danger: { light: '#B84300', dark: '#F58242' },
+  chartReverse: { light: '#992B76', dark: '#E084C1' },
+  chartSeries: {
+    light: ['#005F99', '#B86E00', '#007A5E', '#B84300', '#992B76', '#337CA0'],
+    dark: ['#56B4E9', '#F0B429', '#45C4B0', '#F58242', '#E084C1', '#9AD1F5']
+  },
+  chartTints: {
+    light: ['#e6f3fa', '#fef3c7', '#e6f6f7', '#fae8f5'],
+    dark: ['#13293a', '#2b2410', '#102b29', '#2c1726']
+  },
+  heartRateZones: {
+    light: ['#005F99', '#007A5E', '#9E6B00', '#C44D00', '#992B76'],
+    dark: ['#56B4E9', '#45C4B0', '#F0B429', '#F58242', '#E084C1']
+  },
+  mapTrack: {
+    light: ['#005F99', '#E69F00', '#B84300'],
+    dark: ['#56B4E9', '#F0B429', '#F58242']
+  }
+};
+
 /** Every palette known to the app, keyed by id. */
 export const PALETTES: Record<string, PaletteDefinition> = {
   twilight,
   legacy,
   alpine,
   terracotta,
-  crimson
+  crimson,
+  colorblind
 };
 
 /** The palette used when the user has not chosen one. */
 export const DEFAULT_PALETTE_ID = 'twilight';
 
 /** The palettes in the order they are offered to the user. */
-export const PALETTE_ORDER: string[] = ['twilight', 'legacy', 'alpine', 'terracotta', 'crimson'];
+export const PALETTE_ORDER: string[] = [
+  'twilight',
+  'legacy',
+  'alpine',
+  'terracotta',
+  'crimson',
+  'colorblind'
+];
 
 /**
  * Looks up a palette by id.
