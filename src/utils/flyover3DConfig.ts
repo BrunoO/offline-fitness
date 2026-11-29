@@ -22,7 +22,7 @@ export const FLYOVER_3D_PRESETS: Record<Flyover3DCameraPreset, Flyover3DCameraPr
   helicopter: {
     id: 'helicopter',
     label: 'Heli',
-    tiltDegrees: 45,
+    tiltDegrees: 35,
     rangeScale: 2.1
   },
   chase: {

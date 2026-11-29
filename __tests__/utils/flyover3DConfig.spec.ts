@@ -36,7 +36,7 @@ describe('flyover3DConfig', () => {
     const chase = resolve3DCameraParams(profile, 'chase');
 
     expect(drone).toEqual({ tilt: 65, range: 850, label: 'Drone' });
-    expect(heli.tilt).toBe(45);
+    expect(heli.tilt).toBe(35);
     expect(heli.range).toBeGreaterThan(drone.range);
     expect(chase.tilt).toBe(72);
     expect(chase.range).toBeLessThan(drone.range);
