@@ -87,6 +87,7 @@ class GoogleMap3DContainer(
   private var isStarted = false
   private var isResumed = false
   private var isDestroyed = false
+  private var hasRequestedMapAsync = false
 
   // Track & polyline state
   private var pendingCoordinates: List<TrackPoint>? = null
@@ -142,44 +143,28 @@ class GoogleMap3DContainer(
 
     val hostContext = appContext.currentActivity ?: context
     val existingSharedView = sharedMap3DView
-    val canReuseSharedView = existingSharedView != null && isReusableSharedView(existingSharedView, hostContext)
+    val canReuseSharedView = existingSharedView != null && isReusableSharedView(hostContext)
     if (existingSharedView != null && !canReuseSharedView) {
       disposeSharedMapView()
     }
 
     val reusableView = if (canReuseSharedView) sharedMap3DView else null
-    val existingSharedMap = if (canReuseSharedView) sharedGoogleMap3D else null
     if (reusableView != null) {
       (reusableView.parent as? ViewGroup)?.removeView(reusableView)
       reusableView.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
       addView(reusableView)
       map3DView = reusableView
-      if (existingSharedMap != null) {
-        // Shared view was kept running on detach; sync container lifecycle state.
-        isStarted = true
-        isResumed = true
-        onMap3DViewReady(existingSharedMap)
-      } else {
-        // Shared view was stopped on detach or never bound; resume before requesting handle.
-        startAndResumeMap()
-        try {
-          reusableView.getMap3DViewAsync(this)
-        } catch (e: Exception) {
-          Log.e(TAG, "Failed to bind reused Map3DView", e)
-          emitMapError(e.message ?: "Failed to bind Map3DView")
-        }
-      }
     } else {
       val view = Map3DView(hostContext, Map3DMode.HYBRID)
       view.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
       addView(view)
       map3DView = view
       sharedMap3DView = view
+      sharedHostActivity = (hostContext as? Activity)?.let { WeakReference(it) }
       reactContext?.let { ensureSharedLifecycleListener(it) }
 
       try {
         view.onCreate(null)
-        view.getMap3DViewAsync(this)
       } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Map3DView", e)
         emitMapError(e.message ?: "Failed to initialize Map3DView")
@@ -189,11 +174,36 @@ class GoogleMap3DContainer(
     reactContext?.let { rc ->
       rc.addLifecycleEventListener(this)
       isLifecycleRegistered = true
-      if (rc.hasCurrentActivity()) {
-        // Host Activity is already resumed when mounting dynamically.
-        startAndResumeMap()
+    }
+
+    if (isAttachedToWindow) {
+      activateAttachedMapView()
+    }
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (isDestroyed) return
+    activateAttachedMapView()
+  }
+
+  private fun activateAttachedMapView() {
+    val view = map3DView ?: return
+    if (isDestroyed) return
+    if (reactContext == null || reactContext.hasCurrentActivity()) {
+      startAndResumeMap()
+    }
+    if (!hasRequestedMapAsync && googleMap3D == null) {
+      hasRequestedMapAsync = true
+      try {
+        view.getMap3DViewAsync(this)
+      } catch (e: Exception) {
+        hasRequestedMapAsync = false
+        Log.e(TAG, "Failed to bind Map3DView", e)
+        emitMapError(e.message ?: "Failed to bind Map3DView")
       }
     }
+    view.requestLayout()
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -221,7 +231,9 @@ class GoogleMap3DContainer(
     if (isDestroyed) return
     mainHandler.post {
       if (isDestroyed) return@post
-      startAndResumeMap()
+      if (isAttachedToWindow) {
+        activateAttachedMapView()
+      }
       if (desiredPlaying && !isAnimating && !isCompleted && currentTrack.size >= 2 && googleMap3D != null) {
         resumeFlyoverFromCurrentDistance()
       }
@@ -255,9 +267,6 @@ class GoogleMap3DContainer(
         view.onResume()
         isResumed = true
       }
-      if (sharedMap3DView === view) {
-        sharedViewIsRunning = true
-      }
     } catch (e: Exception) {
       Log.w(TAG, "Map3DView start/resume warning", e)
     }
@@ -273,9 +282,6 @@ class GoogleMap3DContainer(
       if (isStarted) {
         view.onStop()
         isStarted = false
-      }
-      if (sharedMap3DView === view) {
-        sharedViewIsRunning = false
       }
     } catch (e: Exception) {
       Log.w(TAG, "Map3DView pause/stop warning", e)
@@ -303,37 +309,27 @@ class GoogleMap3DContainer(
     clearTraveledPolylines()
     clearMilestoneMarkers()
     googleMap3D = null
+    hasRequestedMapAsync = false
 
     val view = map3DView
     map3DView = null
     if (view != null) {
-      val isSharedReuse = !destroySharedView && sharedMap3DView === view
-      val sharedViewWasRunning = isSharedReuse && (isResumed || isStarted)
       try {
-        if (sharedViewWasRunning) {
-          // Keep the shared view running for seamless reuse on next mount.
-        } else {
-          if (isResumed) {
-            view.onPause()
-            isResumed = false
-          }
-          if (isStarted) {
-            view.onStop()
-            isStarted = false
-          }
+        if (isResumed) {
+          view.onPause()
+          isResumed = false
+        }
+        if (isStarted) {
+          view.onStop()
+          isStarted = false
         }
         if (destroySharedView) {
           view.onDestroy()
           if (sharedMap3DView === view) {
             sharedMap3DView = null
-            sharedGoogleMap3D = null
-            sharedViewIsRunning = false
+            sharedHostActivity = null
             unregisterSharedLifecycleListener()
           }
-        } else if (isSharedReuse && !sharedViewWasRunning) {
-          // View was stopped (e.g. host paused); drop stale map handle for clean rebind.
-          sharedGoogleMap3D = null
-          sharedViewIsRunning = false
         }
       } catch (e: Exception) {
         Log.w(TAG, "Error detaching/destroying Map3DView", e)
@@ -353,7 +349,6 @@ class GoogleMap3DContainer(
   override fun onMap3DViewReady(googleMap3D: GoogleMap3D) {
     mainHandler.post {
       if (isDestroyed) return@post
-      sharedGoogleMap3D = googleMap3D
       this.googleMap3D = googleMap3D
       googleMap3D.setMapMode(currentMapMode)
 
@@ -1351,8 +1346,7 @@ class GoogleMap3DContainer(
 
     private var activeInstance: WeakReference<GoogleMap3DContainer>? = null
     private var sharedMap3DView: Map3DView? = null
-    private var sharedGoogleMap3D: GoogleMap3D? = null
-    private var sharedViewIsRunning: Boolean = false
+    private var sharedHostActivity: WeakReference<Activity>? = null
     private var sharedLifecycleContext: WeakReference<ReactContext>? = null
     private var sharedLifecycleListener: LifecycleEventListener? = null
     private val sharedMainHandler = Handler(Looper.getMainLooper())
@@ -1368,20 +1362,7 @@ class GoogleMap3DContainer(
         }
 
         override fun onHostPause() {
-          sharedMainHandler.post {
-            // Only intervene when no active container owns the shared view.
-            if (activeInstance?.get() != null) return@post
-            val view = sharedMap3DView ?: return@post
-            if (!sharedViewIsRunning) return@post
-            try {
-              view.onPause()
-              view.onStop()
-            } catch (e: Exception) {
-              Log.w(TAG, "Error pausing detached shared Map3DView", e)
-            }
-            sharedViewIsRunning = false
-            sharedGoogleMap3D = null
-          }
+          // Detached shared views are already paused/stopped on detach.
         }
 
         override fun onHostDestroy() {
@@ -1410,8 +1391,8 @@ class GoogleMap3DContainer(
       }
     }
 
-    private fun isReusableSharedView(view: Map3DView, currentHostContext: Context): Boolean {
-      val viewActivity = view.context as? Activity
+    private fun isReusableSharedView(currentHostContext: Context): Boolean {
+      val viewActivity = sharedHostActivity?.get()
       val currentActivity = currentHostContext as? Activity
       if (viewActivity != null && (viewActivity.isDestroyed || viewActivity.isFinishing)) {
         return false
@@ -1419,22 +1400,19 @@ class GoogleMap3DContainer(
       if (viewActivity != null && currentActivity != null && viewActivity !== currentActivity) {
         return false
       }
+      if (currentActivity != null && sharedHostActivity != null && viewActivity == null) {
+        return false
+      }
       return true
     }
 
     private fun disposeSharedMapView() {
       val view = sharedMap3DView
-      val wasRunning = sharedViewIsRunning
       sharedMap3DView = null
-      sharedGoogleMap3D = null
-      sharedViewIsRunning = false
+      sharedHostActivity = null
       unregisterSharedLifecycleListener()
       if (view != null) {
         try {
-          if (wasRunning) {
-            view.onPause()
-            view.onStop()
-          }
           (view.parent as? ViewGroup)?.removeView(view)
           view.onDestroy()
         } catch (e: Exception) {
