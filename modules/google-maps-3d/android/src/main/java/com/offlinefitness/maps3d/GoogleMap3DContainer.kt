@@ -104,6 +104,11 @@ class GoogleMap3DContainer(
   private var baseSpeedMps: Double = BASE_FLYOVER_SPEED_MPS
   private var cameraTilt: Double = DEFAULT_CAMERA_TILT
   private var cameraRange: Double = DEFAULT_CAMERA_RANGE
+  private var configuredCameraTilt: Double = DEFAULT_CAMERA_TILT
+  private var configuredCameraRange: Double = DEFAULT_CAMERA_RANGE
+  private var cameraRoll: Double = 0.0
+  private var customCameraPanOffset = FlyoverMath.ZERO_CAMERA_PAN_OFFSET
+  private var isCustomCameraMode: Boolean = false
   private var renderedTilt: Double = DEFAULT_CAMERA_TILT
   private var renderedRange: Double = DEFAULT_CAMERA_RANGE
   private var smoothedHeadingDegrees: Double = 0.0
@@ -446,6 +451,9 @@ class GoogleMap3DContainer(
       return
     }
     if (playing) {
+      if (isCustomCameraMode) {
+        captureCustomCameraPose()
+      }
       if (isCompleted) {
         currentDistanceMeters = 0.0
         isCompleted = false
@@ -474,7 +482,8 @@ class GoogleMap3DContainer(
 
   fun setCameraTilt(tilt: Double?) {
     val next = (tilt ?: DEFAULT_CAMERA_TILT).coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES)
-    if (next == cameraTilt) return
+    configuredCameraTilt = next
+    if (isCustomCameraMode || next == cameraTilt) return
     cameraTilt = next
     if (!isAnimating && googleMap3D != null && currentTrack.size >= 2) {
       renderedTilt = next
@@ -484,12 +493,65 @@ class GoogleMap3DContainer(
 
   fun setCameraRange(range: Double?) {
     val next = (range ?: DEFAULT_CAMERA_RANGE).coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
-    if (next == cameraRange) return
+    configuredCameraRange = next
+    if (isCustomCameraMode || next == cameraRange) return
     cameraRange = next
     if (!isAnimating && googleMap3D != null && currentTrack.size >= 2) {
       renderedRange = next
       snapCameraToCurrentDistance()
     }
+  }
+
+  fun setCustomCameraMode(enabled: Boolean) {
+    if (enabled == isCustomCameraMode) return
+    isCustomCameraMode = enabled
+    if (enabled) {
+      captureCustomCameraPose()
+      return
+    }
+
+    cameraTilt = configuredCameraTilt
+    cameraRange = configuredCameraRange
+    cameraRoll = 0.0
+    customCameraPanOffset = FlyoverMath.ZERO_CAMERA_PAN_OFFSET
+    renderedTilt = cameraTilt
+    renderedRange = cameraRange
+    snapCameraToCurrentDistance()
+  }
+
+  private fun captureCustomCameraPose() {
+    val currentCamera = try {
+      googleMap3D?.getCamera()
+    } catch (e: Exception) {
+      Log.w(TAG, "Unable to read current 3D camera pose", e)
+      null
+    } ?: return
+
+    currentCamera.tilt
+      ?.takeIf { it.isFinite() }
+      ?.let { cameraTilt = it.coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES) }
+    currentCamera.range
+      ?.takeIf { it.isFinite() }
+      ?.let { cameraRange = it.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS) }
+    currentCamera.roll
+      ?.takeIf { it.isFinite() }
+      ?.let { cameraRoll = ((it % 360.0) + 360.0) % 360.0 }
+    currentCamera.heading
+      ?.takeIf { it.isFinite() }
+      ?.let {
+        smoothedHeadingDegrees = normalizeBearing(it)
+        hasSmoothedHeading = true
+      }
+    currentCamera.center?.let { center ->
+      val routeAnchor = sampleTrackAtDistance(currentDistanceMeters).point
+      customCameraPanOffset = FlyoverMath.computeCameraPanOffset(
+        routeAnchor = routeAnchor,
+        cameraLatitude = center.latitude,
+        cameraLongitude = center.longitude
+      )
+    }
+    renderedTilt = cameraTilt
+    renderedRange = cameraRange
   }
 
   fun setMapMode(mode: String?) {
@@ -522,6 +584,9 @@ class GoogleMap3DContainer(
       if (isDestroyed || googleMap3D == null || currentTrack.size < 2) return@post
       pauseAnimationInternal()
       pendingSeekProgress = null
+      if (isCustomCameraMode) {
+        captureCustomCameraPose()
+      }
       currentDistanceMeters = 0.0
       isCompleted = false
       resetCameraFraming()
@@ -544,6 +609,9 @@ class GoogleMap3DContainer(
       }
       pauseAnimationInternal()
       pendingSeekProgress = null
+      if (isCustomCameraMode) {
+        captureCustomCameraPose()
+      }
       currentDistanceMeters = distanceForProgress(clamped)
       isCompleted = currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS
       resetCameraFraming()
@@ -912,8 +980,8 @@ class GoogleMap3DContainer(
     val orbitCamera = Camera(
       cameraCenter(finishPoint),
       normalizeBearing(approachHeading),
-      FINISH_ORBIT_TILT_DEGREES,
-      0.0,
+      if (isCustomCameraMode) cameraTilt else FINISH_ORBIT_TILT_DEGREES,
+      cameraRoll,
       max(cameraRange, FINISH_ORBIT_MIN_RANGE_METERS),
       cameraAltitudeMode()
     )
@@ -1239,12 +1307,17 @@ class GoogleMap3DContainer(
     if (hasTrackAltitude) AltitudeMode.ABSOLUTE else AltitudeMode.RELATIVE_TO_GROUND
 
   private fun cameraCenter(point: TrackPoint): LatLngAltitude {
+    val centerPoint = if (isCustomCameraMode) {
+      FlyoverMath.applyCameraPanOffset(point, customCameraPanOffset)
+    } else {
+      point
+    }
     val altitude = if (hasTrackAltitude) {
       renderedCenterAltitude + CAMERA_ABSOLUTE_OFFSET_METERS
     } else {
       CAMERA_GROUND_OFFSET_METERS
     }
-    return LatLngAltitude(point.latitude, point.longitude, altitude)
+    return LatLngAltitude(centerPoint.latitude, centerPoint.longitude, altitude)
   }
 
   private fun buildCamera(
@@ -1257,7 +1330,7 @@ class GoogleMap3DContainer(
       cameraCenter(point),
       normalizeBearing(headingDegrees),
       tiltDegrees,
-      0.0,
+      cameraRoll,
       rangeMeters,
       cameraAltitudeMode()
     )

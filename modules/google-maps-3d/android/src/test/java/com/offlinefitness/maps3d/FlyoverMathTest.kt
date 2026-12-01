@@ -143,4 +143,39 @@ class FlyoverMathTest {
     // 1 degree of latitude is ~111.195 km on a 6,371 km sphere.
     assertEquals(111_194.9, dist, 50.0)
   }
+
+  @Test
+  fun cameraPanOffset_isPreservedRelativeToTheRouteAcrossLatitudeAndAntimeridian() {
+    val routeAnchor = TrackPoint(45.0, 179.99, 500.0)
+    val cameraCenter = TrackPoint(45.001, -179.988, 500.0)
+    val panOffset = FlyoverMath.computeCameraPanOffset(
+      routeAnchor,
+      cameraCenter.latitude,
+      cameraCenter.longitude
+    )
+    val nextRoutePoint = TrackPoint(46.0, 12.0, 700.0)
+    val pannedNextPoint = FlyoverMath.applyCameraPanOffset(nextRoutePoint, panOffset)
+    val restoredOffset = FlyoverMath.computeCameraPanOffset(
+      nextRoutePoint,
+      pannedNextPoint.latitude,
+      pannedNextPoint.longitude
+    )
+
+    assertTrue(panOffset.eastMeters > 0.0)
+    assertTrue(panOffset.northMeters > 0.0)
+    assertEquals(panOffset.eastMeters, restoredOffset.eastMeters, 0.01)
+    assertEquals(panOffset.northMeters, restoredOffset.northMeters, 0.01)
+    assertEquals(nextRoutePoint.altitude, pannedNextPoint.altitude, 1e-6)
+  }
+
+  @Test
+  fun cameraPanOffset_zeroPanLeavesRoutePointUnchanged() {
+    val routePoint = TrackPoint(45.0, 6.0, 500.0)
+    val result = FlyoverMath.applyCameraPanOffset(
+      routePoint,
+      FlyoverMath.ZERO_CAMERA_PAN_OFFSET
+    )
+
+    assertEquals(routePoint, result)
+  }
 }

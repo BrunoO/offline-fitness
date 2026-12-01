@@ -130,6 +130,8 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Custom 3D flyover camera**: added a Custom camera choice alongside Drone, Heli, and Chase. In Custom mode the Android 3D map snapshots the live camera pose on selection, play/resume, restart, and seek; it preserves zoom, tilt, roll, heading, and the user's horizontal pan as an offset from the moving route center. Switching back to a preset clears the offset and restores its configured framing. JVM tests cover the route-relative pan math; gesture/resume still needs device verification.
+
 - **Recording keep-awake on OPPO/ColorOS**: kept the screen (and app) awake during live recording even in low-resource mode. Previously low-resource mode deactivated keep-awake, which let the screen sleep and made OPPO/ColorOS more likely to kill the recording process mid-run. Low-resource mode still throttles UI ticks and GPS to save battery; it no longer gives up the foreground.
 
 - **Nov 29 regression review follow-up**: fixed the Android GPS module’s phase serialization build errors; surfaced fallback-provider startup failures and cleaned up failed starts/resumes; restored low-resource behavior from the active session metadata; and made Android 12+ precise-location verification fail closed. Added permission and low-resource regression tests, cleared the repository-wide ESLint errors and warnings, and decomposed lint-heavy helpers without changing their contracts.

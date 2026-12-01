@@ -1,6 +1,6 @@
 import { LatLng } from '@/shared';
 
-export type FlyoverCameraMode = 'follow' | 'north-up' | 'overview';
+export type FlyoverCameraMode = 'follow' | 'north-up' | 'overview' | 'custom';
 
 export interface FlyoverPoint {
   /** Geographic coordinate latitude in degrees */

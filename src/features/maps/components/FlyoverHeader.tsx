@@ -25,13 +25,15 @@ export interface FlyoverHeaderProps {
 const CAMERA_MODE_LABEL: Record<FlyoverCameraMode, string> = {
   follow: 'Follow',
   'north-up': 'North-Up',
-  overview: 'Overview'
+  overview: 'Overview',
+  custom: 'Custom'
 };
 
 const CAMERA_MODE_ICON: Record<FlyoverCameraMode, React.ComponentProps<typeof Ionicons>['name']> = {
   follow: 'videocam-outline',
   'north-up': 'compass-outline',
-  overview: 'scan-outline'
+  overview: 'scan-outline',
+  custom: 'options-outline'
 };
 
 const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number) =>

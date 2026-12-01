@@ -36,6 +36,7 @@ export interface GoogleMaps3DNativeViewProps {
   baseSpeedMps?: number;
   cameraTilt?: number;
   cameraRange?: number;
+  customCameraMode?: boolean;
   mapMode?: Map3DModeType;
   initialProgress?: number;
   onMapReady?: () => void;

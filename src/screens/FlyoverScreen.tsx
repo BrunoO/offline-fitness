@@ -45,7 +45,8 @@ const NEXT_MAP_TYPE: Partial<Record<MapType, MapType>> = {
 const NEXT_CAMERA_MODE: Record<FlyoverCameraMode, FlyoverCameraMode> = {
   follow: 'north-up',
   'north-up': 'overview',
-  overview: 'follow'
+  overview: 'follow',
+  custom: 'follow'
 };
 
 const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number, bottomInset: number) =>
@@ -218,6 +219,7 @@ interface FlyoverMapBodyProps {
   baseSpeedMps: number;
   cameraTilt: number;
   cameraRange: number;
+  customCameraMode: boolean;
   mapMode3D: Map3DModeType;
   initialProgress3D?: number;
   mapType25D: MapType;
@@ -246,6 +248,7 @@ function FlyoverMapBody({
   baseSpeedMps,
   cameraTilt,
   cameraRange,
+  customCameraMode,
   mapMode3D,
   initialProgress3D,
   mapType25D,
@@ -292,6 +295,7 @@ function FlyoverMapBody({
         baseSpeedMps={baseSpeedMps}
         cameraTilt={cameraTilt}
         cameraRange={cameraRange}
+        customCameraMode={customCameraMode}
         mapMode={mapMode3D}
         initialProgress={initialProgress3D}
         smoothingToleranceMeters={0}
@@ -668,6 +672,24 @@ function resolveInitialRenderMode(
   return requestedMode === '2.5d' || !canUse3D ? '2.5d' : '3d';
 }
 
+function resolveHeaderCameraMode(
+  renderMode: FlyoverRenderMode,
+  cameraPreset: Flyover3DCameraPreset,
+  cameraMode: FlyoverCameraMode
+): FlyoverCameraMode {
+  return renderMode === '3d' && cameraPreset === 'custom' ? 'custom' : cameraMode;
+}
+
+function resolveSelected3DCameraParams(
+  profile: ReturnType<typeof resolveSport3DProfile>,
+  cameraPreset: Flyover3DCameraPreset,
+  lastNonCustomPreset: Flyover3DCameraPreset
+) {
+  const presetForParams = cameraPreset === 'custom' ? lastNonCustomPreset : cameraPreset;
+  const resolved = resolve3DCameraParams(profile, presetForParams);
+  return cameraPreset === 'custom' ? { ...resolved, label: 'Custom' } : resolved;
+}
+
 export function FlyoverScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -692,6 +714,8 @@ export function FlyoverScreen() {
   const [mapMode3D, setMapMode3D] = useState<Map3DModeType>('HYBRID');
   const [cameraMode, setCameraMode] = useState<FlyoverCameraMode>('follow');
   const [cameraPreset3D, setCameraPreset3D] = useState<Flyover3DCameraPreset>('helicopter');
+  const [lastNonCustomCameraPreset, setLastNonCustomCameraPreset] =
+    useState<Flyover3DCameraPreset>('helicopter');
   const [cameraPresetManuallyChosen, setCameraPresetManuallyChosen] = useState(false);
   const [isTheaterMode, setIsTheaterMode] = useState(false);
   const [forceCameraTick, setForceCameraTick] = useState(0);
@@ -800,11 +824,15 @@ export function FlyoverScreen() {
   const handleCycleCamera = useCallback(() => {
     if (renderMode === '3d') {
       setCameraPresetManuallyChosen(true);
-      setCameraPreset3D(current => NEXT_3D_CAMERA_PRESET[current]);
+      const nextPreset = NEXT_3D_CAMERA_PRESET[cameraPreset3D];
+      if (nextPreset !== 'custom') {
+        setLastNonCustomCameraPreset(nextPreset);
+      }
+      setCameraPreset3D(nextPreset);
       return;
     }
     handleCycleCameraMode();
-  }, [renderMode, handleCycleCameraMode]);
+  }, [renderMode, handleCycleCameraMode, cameraPreset3D]);
 
   const handleToggleTheaterMode = useCallback(() => {
     setIsTheaterMode(prev => !prev);
@@ -840,6 +868,7 @@ export function FlyoverScreen() {
       playback.totalDistanceMeters,
       elevationGainMeters
     );
+    setLastNonCustomCameraPreset(optimal);
     setCameraPreset3D(optimal);
   }, [
     stream,
@@ -850,7 +879,11 @@ export function FlyoverScreen() {
   ]);
 
   const sport3DProfile = resolveSport3DProfile(activityType, playback.totalDistanceMeters);
-  const camera3D = resolve3DCameraParams(sport3DProfile, cameraPreset3D);
+  const camera3D = resolveSelected3DCameraParams(
+    sport3DProfile,
+    cameraPreset3D,
+    lastNonCustomCameraPreset
+  );
   const showChrome = !isTheaterMode;
 
   return (
@@ -867,6 +900,7 @@ export function FlyoverScreen() {
         baseSpeedMps={sport3DProfile.baseSpeedMps}
         cameraTilt={camera3D.tilt}
         cameraRange={camera3D.range}
+        customCameraMode={cameraPreset3D === 'custom'}
         mapMode3D={mapMode3D}
         initialProgress3D={initialProgress3D}
         mapType25D={mapType25D}
@@ -892,7 +926,7 @@ export function FlyoverScreen() {
         title={title}
         mapType25D={mapType25D}
         mapTypeLabel={mapTypeLabel}
-        cameraMode={cameraMode}
+        cameraMode={resolveHeaderCameraMode(renderMode, cameraPreset3D, cameraMode)}
         cameraModeLabel={renderMode === '3d' ? camera3D.label : undefined}
         topInset={insets.top}
         fallbackNotice={fallbackNotice}

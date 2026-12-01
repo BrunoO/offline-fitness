@@ -1,4 +1,4 @@
-export type Flyover3DCameraPreset = 'drone' | 'helicopter' | 'chase';
+export type Flyover3DCameraPreset = 'drone' | 'helicopter' | 'chase' | 'custom';
 
 export interface Sport3DProfile {
   baseRangeMeters: number;
@@ -30,13 +30,21 @@ export const FLYOVER_3D_PRESETS: Record<Flyover3DCameraPreset, Flyover3DCameraPr
     label: 'Chase',
     tiltDegrees: 72,
     rangeScale: 0.55
+  },
+  // The native map replaces these placeholder values with the live camera pose in Custom mode.
+  custom: {
+    id: 'custom',
+    label: 'Custom',
+    tiltDegrees: 65,
+    rangeScale: 1.0
   }
 };
 
 export const NEXT_3D_CAMERA_PRESET: Record<Flyover3DCameraPreset, Flyover3DCameraPreset> = {
   drone: 'helicopter',
   helicopter: 'chase',
-  chase: 'drone'
+  chase: 'custom',
+  custom: 'drone'
 };
 
 const FOOT_SPORT_TYPES = new Set([

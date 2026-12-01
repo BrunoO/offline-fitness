@@ -59,15 +59,11 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
 - [ ] **3D glTF/GLB Avatar (`GoogleMap3D.addModel`)** *(blocked on SDK)*
   - Render a 3D cyclist/runner/hiker model at the leading edge once `play-services-maps3d` supports smooth in-place position/heading updates without fade remanence.
 
-- [ ] **Preserve user zoom/altitude across pause & resume (pinch-to-zoom)**
-  - When the user pinches (or otherwise interacts) with the 3D view mid-flight, capture the resulting camera range/altitude/tilt and treat it as the new baseline.
-  - On resume (play), continue from the current progress but keep the user's desired altitude/range instead of snapping back to the preset `cameraRange`/`cameraTilt`.
-  - **Native plumbing (SDK supports it):** `GoogleMap3D.setCameraChangedListener(OnCameraChangedListener)` + `getCamera()` (tilt/range/center) are available in play-services-maps3d 16.0.1. Add an `onCameraChanged` event to `GoogleMaps3DModule`/`GoogleMap3DContainer`.
-  - **Guard against feedback loops:** our 60 fps animation calls `setCamera` every frame. Only emit camera changes when `!isAnimating` (paused/free-look) or during an active gesture; wrap programmatic `setCamera` in a `suppressCameraChanged` flag. Debounce to the last value (or use `OnMapSteadyListener`) to avoid spamming the bridge.
-  - **JS state:** store `userCameraOverride: { tilt, range } | null` in `FlyoverScreen`/playback bridge; pass it as `cameraTilt`/`cameraRange` when set; clear on preset change, new flyover, restart, and completion.
-  - **Internal vs. external state:** the animation loop uses internal `renderedTilt`/`renderedRange`; the override must update those (or flow through props) or resume ignores it.
-  - **Risk:** high potential for camera fights / stale override if clearing is missed; no automated tests currently cover 3D camera restore. Implement only with regression tests (camera restore, resume keeps zoom, clear on new flyover).
-  - **Scoped first version:** emit only while paused (debounced), apply override only on resume, keep preset path as fallback.
+- [x] **Preserve Custom camera framing across pause & resume (pinch, tilt, and pan)**
+  - In Custom mode, the native container snapshots the live camera when Custom is selected and again on play/resume, restart, and seek. It retains range, tilt, roll, and heading; the camera center is stored as a geodesic east/north offset from the current route point and reapplied to each following point. This keeps the camera following the activity while preserving the user's pan.
+  - This is native-only at interaction boundaries: `getCamera()` is read when needed, so no per-frame camera-change event, JS override, debounce, or animation feedback loop is required.
+  - Leaving Custom clears the pan offset and restores the selected preset. Manual camera changes in Drone, Heli, and Chase are still not retained across resume.
+  - JVM regression tests cover offset round-tripping across latitude/antimeridian changes and the zero-offset case. Device-level verification of gesture → pause → pan → resume remains outstanding.
 
 ---
 

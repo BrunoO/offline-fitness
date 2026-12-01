@@ -24,6 +24,7 @@ export interface GoogleMap3DFlyoverProps {
   baseSpeedMps?: number;
   cameraTilt?: number;
   cameraRange?: number;
+  customCameraMode?: boolean;
   mapMode?: Map3DModeType;
   /** Optional initial progress percent (0-100) to snap to on mount instead of running the orbital dive. */
   initialProgress?: number;
@@ -88,6 +89,7 @@ export function GoogleMap3DFlyover({
   baseSpeedMps,
   cameraTilt = DEFAULT_CAMERA_TILT,
   cameraRange = DEFAULT_CAMERA_RANGE,
+  customCameraMode = false,
   mapMode = 'HYBRID',
   initialProgress,
   smoothingToleranceMeters = DEFAULT_SMOOTHING_TOLERANCE_METERS,
@@ -151,6 +153,7 @@ export function GoogleMap3DFlyover({
         baseSpeedMps={baseSpeedMps}
         cameraTilt={cameraTilt}
         cameraRange={cameraRange}
+        customCameraMode={customCameraMode}
         mapMode={mapMode}
         initialProgress={initialProgress}
         onMapReady={onMapReady}

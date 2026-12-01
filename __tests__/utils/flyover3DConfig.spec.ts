@@ -35,16 +35,19 @@ describe('flyover3DConfig', () => {
     const drone = resolve3DCameraParams(profile, 'drone');
     const heli = resolve3DCameraParams(profile, 'helicopter');
     const chase = resolve3DCameraParams(profile, 'chase');
+    const custom = resolve3DCameraParams(profile, 'custom');
 
     expect(drone).toEqual({ tilt: 65, range: 850, label: 'Drone' });
     expect(heli.tilt).toBe(35);
     expect(heli.range).toBeGreaterThan(drone.range);
     expect(chase.tilt).toBe(72);
     expect(chase.range).toBeLessThan(drone.range);
+    expect(custom).toEqual({ tilt: 65, range: 850, label: 'Custom' });
 
     expect(NEXT_3D_CAMERA_PRESET.drone).toBe('helicopter');
     expect(NEXT_3D_CAMERA_PRESET.helicopter).toBe('chase');
-    expect(NEXT_3D_CAMERA_PRESET.chase).toBe('drone');
+    expect(NEXT_3D_CAMERA_PRESET.chase).toBe('custom');
+    expect(NEXT_3D_CAMERA_PRESET.custom).toBe('drone');
   });
 
   describe('resolveOptimalCameraPreset', () => {
