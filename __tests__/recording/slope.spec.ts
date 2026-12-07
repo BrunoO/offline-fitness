@@ -1,4 +1,8 @@
-import { LiveSlopeCalculator, SLOPE_MIN_DISTANCE_M } from '@/features/recording/services/slope';
+import {
+  clampBarometricStep,
+  LiveSlopeCalculator,
+  SLOPE_MIN_DISTANCE_M
+} from '@/features/recording/services/slope';
 
 describe('LiveSlopeCalculator', () => {
   it('initializes with null slope', () => {
@@ -174,5 +178,15 @@ describe('LiveSlopeCalculator', () => {
     // Resuming at a higher altitude (e.g. chairlift during pause) re-anchors without adding pause climb
     calc.update(500, 20, 60_000);
     expect(calc.getElevationGain()).toBeCloseTo(gainBeforePause, 2);
+  });
+
+  it('clamps transient barometric pressure spikes to a physical vertical speed', () => {
+    // Pocket compression drops baro altitude by 9 m in 2 seconds -> clamped to -2 m at 1.0 m/s
+    expect(clampBarometricStep(221, 230, 2000, 1.0)).toBe(228);
+    // Normal climb of 0.5 m in 2 seconds passes untouched
+    expect(clampBarometricStep(230.5, 230, 2000, 1.0)).toBe(230.5);
+    // First sample or long gap (>30s) passes untouched
+    expect(clampBarometricStep(221, null, 2000, 1.0)).toBe(221);
+    expect(clampBarometricStep(221, 230, 60_000, 1.0)).toBe(221);
   });
 });

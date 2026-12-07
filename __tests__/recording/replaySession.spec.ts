@@ -532,4 +532,67 @@ describe('replaySession GPS hardening regressions', () => {
     // Active elapsed at 1_325_000 = 325s - 300s pause = 25s (25_000 ms), NOT 325_000 ms
     expect(result.splits[0].splitDurationMs).toBe(25_000);
   });
+
+  it('suppresses phantom elevation gain from repeated pocket-compression barometric spikes on flat ground', () => {
+    const meta = makeMeta({
+      profile: 'walking',
+      startedAtUtcMs: 1_000_000,
+      endedAtUtcMs: 1_120_000,
+      capture: {
+        intervalMs: 2000,
+        minDistanceM: 2.5,
+        accuracyCeilingM: 15,
+        useBarometer: true
+      }
+    });
+    // 60 fixes (2 min flat walk) at ~230 m with 6 sudden +1.1 hPa pocket-compression
+    // spikes (~-9 m baro drop for 2 samples, then release back to baseline).
+    const fixes = Array.from({ length: 60 }, (_, i) => {
+      const isSpike = i % 10 === 4 || i % 10 === 5;
+      return fix({
+        t: 1_000_000 + i * 2000,
+        lat: 45.0 + i * 0.00003,
+        lon: 6.0,
+        ele: 230,
+        geoid: 0,
+        pressure: isSpike ? 987.1 : 986.0,
+        speed: 1.4
+      });
+    });
+
+    const result = replaySession(meta, fixes);
+    expect(result.stats.elevationGainMeters).toBeLessThanOrEqual(4);
+  });
+
+  it('preserves real hill climbs through zero-phase replay smoothing', () => {
+    const meta = makeMeta({
+      profile: 'walking',
+      startedAtUtcMs: 1_000_000,
+      endedAtUtcMs: 1_160_000,
+      capture: {
+        intervalMs: 2000,
+        minDistanceM: 2.5,
+        accuracyCeilingM: 15,
+        useBarometer: true
+      }
+    });
+    // Steady 80 m climb over 80 fixes (1 m per fix = 0.5 m/s, well within walking physical rate)
+    const fixes = Array.from({ length: 80 }, (_, i) => {
+      const altM = 200 + i;
+      const pressureHpa = 1013.25 * Math.pow(1 - altM / 44330, 1 / 0.1903);
+      return fix({
+        t: 1_000_000 + i * 2000,
+        lat: 45.0 + i * 0.00003,
+        lon: 6.0,
+        ele: altM,
+        geoid: 0,
+        pressure: pressureHpa,
+        speed: 1.4
+      });
+    });
+
+    const result = replaySession(meta, fixes);
+    expect(result.stats.elevationGainMeters).toBeGreaterThan(70);
+    expect(result.stats.elevationGainMeters).toBeLessThan(85);
+  });
 });

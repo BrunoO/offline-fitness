@@ -8,8 +8,10 @@ import {
   BARO_WEIGHT_BARO,
   BARO_WEIGHT_GPS,
   barometricAltitude,
+  clampBarometricStep,
   HYSTERESIS_THRESHOLD_BARO_M,
   HYSTERESIS_THRESHOLD_GPS_M,
+  PROFILE_MAX_VERTICAL_SPEED_MPS,
   SLOPE_DEADBAND_BARO_M,
   SLOPE_DEADBAND_GPS_M,
   SMOOTHING_ALPHA,
@@ -22,6 +24,10 @@ import type { SplitEvent } from './splits';
 const AUTO_PAUSE_DURATION_MS = 3_000;
 /** Dual-threshold hysteresis: exiting auto-pause requires 1.5x stationary speed to avoid chatter. */
 const AUTO_PAUSE_RESUME_SPEED_MULTIPLIER = 1.5;
+/** Half-window (7 -> 15-point symmetric centered moving average) for batch replay altitude smoothing. */
+const REPLAY_ALTITUDE_SMOOTH_HALF_WINDOW = 7;
+/** Batch replay elevation hysteresis deadband (3.5 m) suppressing residual pocket/GPS chatter while preserving real climbs. */
+const REPLAY_HYSTERESIS_THRESHOLD_M = HYSTERESIS_THRESHOLD_GPS_M;
 
 const roundCoordinate = (value: number): number => Math.round(value * 1e6) / 1e6;
 const roundElevation = (value: number): number => Math.round(value * 10) / 10;
@@ -53,6 +59,8 @@ interface AltitudeState {
   gain: number;
   loss: number;
   baselineBaro: number | null;
+  lastBaroAlt: number | null;
+  lastBaroTimeMs: number | null;
   geoid: number | null;
   samples: AltitudeSample[];
   cumulativeDistance: number;
@@ -96,6 +104,8 @@ function createAltitudeState(): AltitudeState {
     gain: 0,
     loss: 0,
     baselineBaro: null,
+    lastBaroAlt: null,
+    lastBaroTimeMs: null,
     geoid: null,
     samples: [],
     cumulativeDistance: 0,
@@ -103,8 +113,26 @@ function createAltitudeState(): AltitudeState {
   };
 }
 
-function fuseBarometer(state: AltitudeState, msl: number | null, pressure: number): number | null {
-  const baroAlt = barometricAltitude(pressure);
+function fuseBarometer(
+  state: AltitudeState,
+  msl: number | null,
+  pressure: number,
+  timestampMs: number,
+  stepDistance: number,
+  maxVerticalSpeedMps: number
+): number | null {
+  const rawBaroAlt = barometricAltitude(pressure);
+  const dtMs = state.lastBaroTimeMs !== null ? timestampMs - state.lastBaroTimeMs : 0;
+  const baroAlt = clampBarometricStep(
+    rawBaroAlt,
+    state.lastBaroAlt,
+    dtMs,
+    maxVerticalSpeedMps,
+    stepDistance
+  );
+  state.lastBaroAlt = baroAlt;
+  state.lastBaroTimeMs = timestampMs;
+
   if (state.baselineBaro == null) {
     if (msl == null) {
       return null;
@@ -182,7 +210,15 @@ function sampleAltitude(
 
   let estimated: number | null = msl;
   if (location.pressure != null) {
-    estimated = fuseBarometer(state, msl, location.pressure);
+    const maxVerticalSpeedMps = PROFILE_MAX_VERTICAL_SPEED_MPS[ctx.meta.profile as Profile] ?? 1.0;
+    estimated = fuseBarometer(
+      state,
+      msl,
+      location.pressure,
+      location.t,
+      stepDistance,
+      maxVerticalSpeedMps
+    );
   }
 
   state.cumulativeDistance += stepDistance;
@@ -373,6 +409,8 @@ function handleManualPauseBoundary(ctx: ReplayContext, fix: FixLogEntry): void {
   // (mirroring ActivityProfile/AltitudeProcessor.resetAnchor on pause/resume in
   // the legacy library) so the gap is not counted as climb or descent.
   ctx.altitudeState.anchor = null;
+  ctx.altitudeState.lastBaroAlt = null;
+  ctx.altitudeState.lastBaroTimeMs = null;
 }
 
 function handleAutoPause(
@@ -390,6 +428,8 @@ function handleAutoPause(
       ctx.belowThresholdSince = null;
       // Reset altitude hysteresis anchor so barometric drift during a stop is not counted as climb/descent.
       ctx.altitudeState.anchor = null;
+      ctx.altitudeState.lastBaroAlt = null;
+      ctx.altitudeState.lastBaroTimeMs = null;
       return { isPaused: false, justResumed: true };
     }
     return { isPaused: true, justResumed: false };
@@ -732,6 +772,50 @@ function createReplayContext(
   };
 }
 
+function smoothSegmentAltitudes(altitude: number[], startIndex: number, endIndex: number): void {
+  const segLen = endIndex - startIndex + 1;
+  if (segLen < 3) return;
+  const copy = altitude.slice(startIndex, endIndex + 1);
+  for (let i = 0; i < segLen; i++) {
+    const k = Math.min(REPLAY_ALTITUDE_SMOOTH_HALF_WINDOW, i, segLen - 1 - i);
+    let sum = 0;
+    for (let j = i - k; j <= i + k; j++) {
+      sum += copy[j];
+    }
+    altitude[startIndex + i] = roundElevation(sum / (2 * k + 1));
+  }
+}
+
+function finalizeReplayElevation(ctx: ReplayContext): void {
+  if (ctx.isSwimming) {
+    ctx.altitudeState.gain = 0;
+    ctx.altitudeState.loss = 0;
+    return;
+  }
+  if (ctx.altitude.length < 3 || ctx.segments.length === 0) {
+    return;
+  }
+  let totalGain = 0;
+  let totalLoss = 0;
+  for (const seg of ctx.segments) {
+    smoothSegmentAltitudes(ctx.altitude, seg.startIndex, seg.endIndex);
+    let anchor = ctx.altitude[seg.startIndex];
+    for (let i = seg.startIndex + 1; i <= seg.endIndex; i++) {
+      const curr = ctx.altitude[i];
+      const delta = curr - anchor;
+      if (delta >= REPLAY_HYSTERESIS_THRESHOLD_M) {
+        totalGain += delta;
+        anchor = curr;
+      } else if (delta <= -REPLAY_HYSTERESIS_THRESHOLD_M) {
+        totalLoss += Math.abs(delta);
+        anchor = curr;
+      }
+    }
+  }
+  ctx.altitudeState.gain = totalGain;
+  ctx.altitudeState.loss = totalLoss;
+}
+
 export function replaySession(
   meta: RecordingMeta,
   fixes: FixLogEntry[],
@@ -749,6 +833,8 @@ export function replaySession(
   if (ctx.currentSegmentStart !== null && ctx.latlng.length > 0) {
     ctx.segments.push({ startIndex: ctx.currentSegmentStart, endIndex: ctx.latlng.length - 1 });
   }
+
+  finalizeReplayElevation(ctx);
 
   if (ctx.autoPausedSince !== null && ctx.belowThresholdSince !== null && fixes.length > 0) {
     ctx.autoPauseGaps.push({ startMs: ctx.autoPausedSince, endMs: fixes.at(-1)!.t });

@@ -23,6 +23,49 @@ export const PROFILE_STATIONARY_SPEED: Record<Profile, number> = {
   swimming: PROFILE_FILTER_OPTIONS.swimming.stationarySpeedThreshold
 };
 
+/**
+ * Maximum plausible vertical speed (m/s) per sport profile used to suppress
+ * sudden waterproof-phone pocket/wind barometric pressure spikes before EMA.
+ */
+export const PROFILE_MAX_VERTICAL_SPEED_MPS: Record<Profile, number> = {
+  walking: 1.0,
+  running: 1.5,
+  hiking: 1.0,
+  cycling: 3.0,
+  swimming: 1.0
+};
+
+const BARO_RATE_CLAMP_MAX_GAP_MS = 30_000;
+const BARO_RATE_CLAMP_MIN_STEP_M = 0.5;
+const BARO_RATE_CLAMP_MAX_GRADE = 0.35;
+
+/**
+ * Clamps an instantaneous barometric altitude change to a physically plausible
+ * vertical rate (time-based) or grade (distance-based) so transient pocket/hand
+ * compression pulses do not drag the smoothed altitude or hysteresis anchor down.
+ */
+export function clampBarometricStep(
+  rawBaroAlt: number,
+  prevBaroAlt: number | null,
+  dtMs: number,
+  maxVerticalSpeedMps: number,
+  stepDistanceM = 0
+): number {
+  if (prevBaroAlt === null || dtMs <= 0 || dtMs > BARO_RATE_CLAMP_MAX_GAP_MS) {
+    return rawBaroAlt;
+  }
+  const maxStepM = Math.max(
+    BARO_RATE_CLAMP_MIN_STEP_M,
+    maxVerticalSpeedMps * (dtMs / 1000),
+    Math.max(0, stepDistanceM) * BARO_RATE_CLAMP_MAX_GRADE
+  );
+  const delta = rawBaroAlt - prevBaroAlt;
+  if (Math.abs(delta) <= maxStepM) {
+    return rawBaroAlt;
+  }
+  return prevBaroAlt + Math.sign(delta) * maxStepM;
+}
+
 export interface AltitudeSample {
   readonly t: number;
   readonly distance: number;
@@ -146,6 +189,8 @@ export class LiveSlopeCalculator {
   private smoothedAltitude: number | null = null;
   private anchorAltitude: number | null = null;
   private baselineBaro: number | null = null;
+  private lastBaroAlt: number | null = null;
+  private lastBaroTimestampMs: number | null = null;
   private gainMeters = 0;
   private currentSlope: number | null = null;
   private stationarySince: number | null = null;
@@ -154,6 +199,7 @@ export class LiveSlopeCalculator {
   private readonly useBarometer: boolean;
   private readonly hysteresisThresholdM: number;
   private readonly stationarySpeedThreshold: number;
+  private readonly maxVerticalSpeedMps: number;
 
   constructor(profile: Profile = 'walking', useBarometer = false) {
     this.isSwimming = profile === 'swimming';
@@ -162,16 +208,30 @@ export class LiveSlopeCalculator {
       ? HYSTERESIS_THRESHOLD_BARO_M
       : HYSTERESIS_THRESHOLD_GPS_M;
     this.stationarySpeedThreshold = PROFILE_STATIONARY_SPEED[profile] ?? 0.4;
+    this.maxVerticalSpeedMps = PROFILE_MAX_VERTICAL_SPEED_MPS[profile] ?? 1.0;
   }
 
   private resolveEstimatedAltitude(
     eleM: number | null,
+    timestampMs: number,
+    stepDistanceM: number,
     pressureHpa?: number | null
   ): number | null {
     if (!this.useBarometer || pressureHpa == null) {
       return eleM;
     }
-    const baroAlt = barometricAltitude(pressureHpa);
+    const rawBaroAlt = barometricAltitude(pressureHpa);
+    const dtMs = this.lastBaroTimestampMs !== null ? timestampMs - this.lastBaroTimestampMs : 0;
+    const baroAlt = clampBarometricStep(
+      rawBaroAlt,
+      this.lastBaroAlt,
+      dtMs,
+      this.maxVerticalSpeedMps,
+      stepDistanceM
+    );
+    this.lastBaroAlt = baroAlt;
+    this.lastBaroTimestampMs = timestampMs;
+
     if (this.baselineBaro == null) {
       if (eleM == null) {
         return null;
@@ -247,7 +307,9 @@ export class LiveSlopeCalculator {
     }
     this.stationarySince = null;
 
-    const estimated = this.resolveEstimatedAltitude(eleM, pressureHpa);
+    const prevDist = this.samples.at(-1)?.distance ?? distanceMeters;
+    const stepDistanceM = Math.max(0, distanceMeters - prevDist);
+    const estimated = this.resolveEstimatedAltitude(eleM, timestampMs, stepDistanceM, pressureHpa);
     if (estimated == null) {
       return this.currentSlope;
     }
@@ -293,6 +355,8 @@ export class LiveSlopeCalculator {
     this.samples.length = 0;
     this.smoothedAltitude = null;
     this.anchorAltitude = null;
+    this.lastBaroAlt = null;
+    this.lastBaroTimestampMs = null;
     this.currentSlope = null;
     this.stationarySince = null;
     this.hasMoved = false;
