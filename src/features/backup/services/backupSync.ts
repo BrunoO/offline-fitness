@@ -49,6 +49,7 @@ interface RemoteSyncState {
   syncedAt?: string;
   activityMd5?: Record<string, string>;
   streamMd5?: Record<string, string>;
+  altitudeBackupMd5?: Record<string, string>;
   deletedAt?: Record<string, string>;
   profileMd5?: string;
 }
@@ -336,6 +337,53 @@ function mergeRemoteTombstones(
   }
 }
 
+async function syncAltitudeBackupsPush(
+  config: WebDavConfig,
+  remoteState: RemoteSyncState,
+  summary: SyncSummary
+): Promise<Record<string, string>> {
+  const pushedMd5: Record<string, string> = {};
+  const backupFolder = new Directory(Paths.document, APP_CONFIG.ALTITUDE_BACKUPS_FOLDER);
+  const localFiles = backupFolder.exists
+    ? backupFolder
+        .list()
+        .filter((entry): entry is File => entry instanceof File && entry.name.endsWith('.json'))
+    : [];
+
+  if (localFiles.length > 0) {
+    await ensureDavFolder(config, APP_CONFIG.BACKUP_ALTITUDE_BACKUPS_FOLDER);
+    await runWithConcurrency(localFiles, SYNC_CONCURRENCY, async file => {
+      try {
+        const content = await file.text();
+        const contentMd5 = await md5(content);
+        if (remoteState.altitudeBackupMd5?.[file.name] !== contentMd5) {
+          await putDavFile(config, APP_CONFIG.BACKUP_ALTITUDE_BACKUPS_FOLDER, file.name, content);
+        }
+        pushedMd5[file.name] = contentMd5;
+      } catch (error) {
+        summary.errors.push(`altitude-backup ${file.name}: ${describeError(error)}`);
+      }
+    });
+  }
+
+  const localNames = new Set(localFiles.map(file => file.name));
+  const staleRemoteNames = Object.keys(remoteState.altitudeBackupMd5 ?? {}).filter(
+    name => !localNames.has(name)
+  );
+  await runWithConcurrency(staleRemoteNames, SYNC_CONCURRENCY, async name => {
+    try {
+      await deleteDavFile(config, APP_CONFIG.BACKUP_ALTITUDE_BACKUPS_FOLDER, name);
+    } catch (error) {
+      summary.errors.push(`delete altitude-backup ${name}: ${describeError(error)}`);
+      // Preserve remote md5 entry so the next push retries cleanup.
+      const prev = remoteState.altitudeBackupMd5?.[name];
+      if (prev) pushedMd5[name] = prev;
+    }
+  });
+
+  return pushedMd5;
+}
+
 async function pushBackup(config: WebDavConfig, onProgress?: (p: SyncProgress) => void) {
   const summary: SyncSummary = {
     uploadedActivities: 0,
@@ -436,10 +484,15 @@ async function pushBackup(config: WebDavConfig, onProgress?: (p: SyncProgress) =
     summary.errors.push(`profile: ${describeError(error)}`);
   }
 
+  const pushedAltitudeBackupMd5 = await syncAltitudeBackupsPush(config, remoteState, summary);
+
   const syncState: RemoteSyncState = {
     syncedAt: summary.syncedAt,
     activityMd5: pushedActivityMd5,
     streamMd5: pushedStreamMd5,
+    ...(Object.keys(pushedAltitudeBackupMd5).length > 0
+      ? { altitudeBackupMd5: pushedAltitudeBackupMd5 }
+      : {}),
     deletedAt: remoteDeletedAt,
     profileMd5: pushedProfileMd5 ?? remoteState.profileMd5
   };
@@ -524,6 +577,7 @@ function cleanOrphanedStreamFiles(
   localActivityIds: Set<string>
 ): void {
   const streamsFolder = new Directory(Paths.document, APP_CONFIG.STREAMS_FOLDER);
+  const altitudeBackupsFolder = new Directory(Paths.document, APP_CONFIG.ALTITUDE_BACKUPS_FOLDER);
   onProgress?.({ phase: 'tombstones', done: 0, total: tombstonedIds.size });
   let tombstoneDone = 0;
   for (const id of tombstonedIds) {
@@ -535,6 +589,8 @@ function cleanOrphanedStreamFiles(
         if (streamFile.exists) streamFile.delete();
         const flagFile = new File(streamsFolder, `${id}.nostreamflag`);
         if (flagFile.exists) flagFile.delete();
+        const altBackupFile = new File(altitudeBackupsFolder, `${id}.json`);
+        if (altBackupFile.exists) altBackupFile.delete();
       }
     } catch (error) {
       summary.errors.push(`delete stream ${id}: ${describeError(error)}`);
@@ -614,6 +670,33 @@ async function restoreUserProfile(config: WebDavConfig, summary: RestoreSummary)
       summary.errors.push(`profile: ${describeError(error)}`);
     }
   }
+}
+
+async function restoreAltitudeBackups(
+  config: WebDavConfig,
+  remoteState: RemoteSyncState,
+  tombstonedIds: Set<string>,
+  summary: RestoreSummary
+): Promise<void> {
+  const remoteNames = Object.keys(remoteState.altitudeBackupMd5 ?? {});
+  if (remoteNames.length === 0) return;
+
+  const backupFolder = new Directory(Paths.document, APP_CONFIG.ALTITUDE_BACKUPS_FOLDER);
+  if (!backupFolder.exists) backupFolder.create({ idempotent: true });
+
+  await runWithConcurrency(remoteNames, SYNC_CONCURRENCY, async name => {
+    const activityId = name.replace(/\.json$/, '');
+    if (tombstonedIds.has(activityId)) return;
+    const file = new File(backupFolder, name);
+    if (file.exists) return;
+    try {
+      const content = await getDavFile(config, APP_CONFIG.BACKUP_ALTITUDE_BACKUPS_FOLDER, name);
+      await file.write(content);
+    } catch (error) {
+      if (error instanceof WebDavTransportError && error.status === 404) return;
+      summary.errors.push(`altitude-backup ${name}: ${describeError(error)}`);
+    }
+  });
 }
 
 async function pullBackup(
@@ -739,6 +822,7 @@ async function pullBackup(
     onProgress?.({ phase: 'streams', done: streamDone, total: remoteStreams.length });
   });
 
+  await restoreAltitudeBackups(config, remoteState, tombstonedIds, summary);
   await restoreUserProfile(config, summary);
 
   simpleLogger.log('WebDAV backup restore complete', {

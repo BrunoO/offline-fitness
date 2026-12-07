@@ -1070,3 +1070,19 @@ A comprehensive code review was performed, covering technical debt, architecture
 - **Independent Head and Tail Cut Segments (`activityTrimmer.ts`, `MiniMapComponent.android.tsx`)**:
   - Updated `buildTrimPreviewStreams` to output separate `cutStream` (head) and `cutTailStream` (tail) segments, and added `overlaySecondaryStream` to `MiniMapComponent`. This eliminates phantom connecting chords between head and tail cut points when both start and end trimming are active.
   - Suppressed direction arrow recalculations (`showDirectionArrows={false}`) during trimming, eliminating badge hopping and marker re-renders while scrubbing.
+
+## Opt-In IGN RGE ALTI Elevation Correction - 2026-12-07
+
+- **IGN Géoplateforme RGE ALTI Service (`src/features/activities/services/ignElevation.ts`)**:
+  - Added opt-in elevation correction using IGN Géoplateforme's public 1 m DTM (`ign_rge_alti_wld`, Licence Ouverte / Etalab 2.0, no API key required) via `POST` batches (`500` points/request, `220 ms` pacing to respect the 5 req/s IP rate limit).
+  - Samples GPS tracks at `20 m` cumulative distance spacing, applies light 3-point weighted smoothing (`[0.25, 0.5, 0.25]`) to suppress 1 m embankment/bridge chatter, linearly interpolates back to all track points, falls back to recorded altitude for points outside French coverage (`-99999`), and recomputes `total_elevation_gain` (via `computeElevationHysteresisGain`), `elev_high`, and `elev_low`.
+- **Activity Edit Modal Integration (`src/features/activities/components/ActivityEditModal.tsx`, `ActivityEditModal.styles.ts`)**:
+  - Added a user-triggered **Correct elevation (IGN RGE ALTI)** button in the Details tab for non-swim GPS activities.
+  - Displays a before/after preview card (elevation gain, altitude range, sampled point count, and any out-of-coverage fallback count) with a **Revert** button before saving.
+  - Persists the updated `'OF'` v1 binary stream (`writeStreamFile`) and recalculated `Activity` elevation metadata on Save, composing cleanly with stream trimming if both are used in the same edit session.
+- **Original Altitude Sidecar Backup, WebDAV Sync & Post-Save Revert (`src/features/activities/services/altitudeBackup.ts`, `src/features/backup/services/backupSync.ts`, `ActivityEditModal.tsx`, `useActivities.ts`)**:
+  - Writes a write-once sidecar backup (`altitude-backups/<activityId>.json`, outside `streams/` so `'OF'` v1 binary streams remain untouched) the first time an elevation correction is saved, preserving the original recorded `altitude[]`, `total_elevation_gain`, `elev_high`, and `elev_low` for both post-save revert and future algorithm comparison.
+  - Syncs `altitude-backups/<activityId>.json` via WebDAV push/pull (`altitudeBackupMd5` in `sync-state.json`, backwards-compatible with `schemaVersion: 2`), deleting remote copies when reverted or tombstoned and keeping local-wins semantics on restore.
+  - Displays a **Revert to original altitude** action in `ActivityEditModal` whenever an aligned sidecar backup exists, restoring the original stream/metadata and removing the sidecar; also cleans up the sidecar on activity deletion.
+- **Testing**:
+  - Added unit tests in `__tests__/activities/ignElevation.spec.ts`, `__tests__/activities/altitudeBackup.spec.ts`, `__tests__/backupAltitudeSync.spec.ts`, and modal integration tests in `__tests__/activities/ActivityEditModal.spec.tsx`.

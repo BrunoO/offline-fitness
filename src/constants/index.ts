@@ -9,6 +9,7 @@ export const APP_CONFIG = {
   BACKUP_APP_ID: 'offline-fitness',
   BACKUP_ACTIVITIES_FOLDER: 'activities',
   BACKUP_STREAMS_FOLDER: 'streams',
+  BACKUP_ALTITUDE_BACKUPS_FOLDER: 'altitude-backups',
   BACKUP_SYNC_STATE_FILE: 'sync-state.json',
   BACKUP_PROFILE_FILE: 'profile.json',
   // Marker file recording which app id and profile own a collection, so two
@@ -27,6 +28,7 @@ export const APP_CONFIG = {
   // describes one payload, this describes the whole collection.
   BACKUP_SCHEMA_VERSION: 2,
   STREAMS_FOLDER: 'streams/',
+  ALTITUDE_BACKUPS_FOLDER: 'altitude-backups/',
   NUM_DIRECTION_ARROWS: 5,
   TRACK_COLORS: {
     PRIMARY: '#EF4444',

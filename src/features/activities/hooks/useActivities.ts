@@ -2,6 +2,7 @@ import { discardSessionForActivity } from '@/features/recording';
 import { Activity, compareActivitiesByUtcDesc, simpleLogger } from '@/shared';
 import * as Storage from '@/shared/services/storage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { deleteOriginalAltitudeBackup } from '../services/altitudeBackup';
 
 /**
  * A hook for managing activities.
@@ -164,6 +165,7 @@ export function useActivities() {
     } catch (e) {
       simpleLogger.error('Could not discard recording session log: ' + e);
     }
+    deleteOriginalAltitudeBackup(String(activity.id));
     setGlobalActivities(prev => {
       // Maintain sorted order after deletion
       const next = prev.filter(a => a.id !== activity.id).sort(compareActivitiesByUtcDesc);

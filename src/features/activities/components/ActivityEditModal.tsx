@@ -1,5 +1,6 @@
-import React, { JSX, useEffect, useMemo, useState } from 'react';
+import React, { JSX, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Modal,
@@ -27,6 +28,15 @@ import type {
   TrimPreviewResult,
   TrimPreviewStreams
 } from '../services/activityTrimmer';
+import {
+  buildRestoredAltitudeStream,
+  deleteOriginalAltitudeBackup,
+  loadOriginalAltitudeBackup,
+  saveOriginalAltitudeBackupIfMissing
+} from '../services/altitudeBackup';
+import type { OriginalAltitudeBackup } from '../services/altitudeBackup';
+import { correctStreamElevationWithIgn } from '../services/ignElevation';
+import type { IgnElevationCorrectionResult } from '../services/ignElevation';
 import { buildManualTypeList } from '../services/manualActivity';
 import { addCustomManualEntryType, loadManualEntryPrefs } from '../services/manualEntryPrefs';
 import type { StreamSet } from '../types/stravaActivityStream.model';
@@ -54,6 +64,7 @@ interface DetailsTabProps {
   setCustomTypeInputValue: (v: string) => void;
   onAddCustomType: () => void;
   hasStream: boolean;
+  hasGps: boolean;
   isNoGps: boolean;
   isSwim: boolean;
   durationMin: string;
@@ -64,8 +75,132 @@ interface DetailsTabProps {
   setDistanceKm: (v: string) => void;
   elevationGainM: string;
   setElevationGainM: (v: string) => void;
+  originalElevationGainM: number;
+  originalElevLow: number | undefined;
+  originalElevHigh: number | undefined;
+  ignCorrection: IgnElevationCorrectionResult | null;
+  savedAltitudeBackup: OriginalAltitudeBackup | null;
+  isCorrectingElevation: boolean;
+  ignError: string | null;
+  onCorrectElevation: () => void;
+  onRevertElevation: () => void;
+  onRestoreOriginalAltitude: () => void;
+  isSaving: boolean;
   theme: ReturnType<typeof useTheme>;
   styles: ReturnType<typeof createActivityEditModalStyles>;
+}
+
+interface IgnElevationSectionProps {
+  originalElevationGainM: number;
+  originalElevLow: number | undefined;
+  originalElevHigh: number | undefined;
+  ignCorrection: IgnElevationCorrectionResult | null;
+  savedAltitudeBackup: OriginalAltitudeBackup | null;
+  isCorrectingElevation: boolean;
+  ignError: string | null;
+  onCorrectElevation: () => void;
+  onRevertElevation: () => void;
+  onRestoreOriginalAltitude: () => void;
+  isSaving: boolean;
+  theme: ReturnType<typeof useTheme>;
+  styles: ReturnType<typeof createActivityEditModalStyles>;
+}
+
+function IgnElevationSection({
+  originalElevationGainM,
+  originalElevLow,
+  originalElevHigh,
+  ignCorrection,
+  savedAltitudeBackup,
+  isCorrectingElevation,
+  ignError,
+  onCorrectElevation,
+  onRevertElevation,
+  onRestoreOriginalAltitude,
+  isSaving,
+  theme,
+  styles
+}: Readonly<IgnElevationSectionProps>): JSX.Element {
+  const isDisabled = isCorrectingElevation || isSaving;
+  const oldGainLabel = `${Math.round(originalElevationGainM)} m`;
+  const newGainLabel = ignCorrection ? `${Math.round(ignCorrection.totalElevationGainM)} m` : '—';
+  const oldRangeLabel =
+    originalElevLow !== undefined && originalElevHigh !== undefined
+      ? `${Math.round(originalElevLow)}–${Math.round(originalElevHigh)} m`
+      : '—';
+  const newRangeLabel = ignCorrection
+    ? `${Math.round(ignCorrection.elevLow)}–${Math.round(ignCorrection.elevHigh)} m`
+    : '—';
+
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Correct elevation with IGN RGE ALTI"
+        onPress={onCorrectElevation}
+        disabled={isDisabled}
+        style={[styles.ignButton, isDisabled ? styles.ignButtonDisabled : null]}
+      >
+        {isCorrectingElevation ? <ActivityIndicator size="small" color={theme.primary} /> : null}
+        <Text style={styles.ignButtonText}>
+          {isCorrectingElevation ? 'Fetching IGN RGE ALTI...' : 'Correct elevation (IGN RGE ALTI)'}
+        </Text>
+      </Pressable>
+
+      {ignError ? <Text style={styles.errorText}>{ignError}</Text> : null}
+
+      {savedAltitudeBackup && !ignCorrection ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Restore original recorded altitude"
+          onPress={onRestoreOriginalAltitude}
+          disabled={isDisabled}
+          style={[styles.ignRestoreButton, isDisabled ? styles.ignButtonDisabled : null]}
+        >
+          <Text style={styles.ignRestoreButtonText}>
+            {`Revert to original altitude (${Math.round(savedAltitudeBackup.totalElevationGainM)} m gain)`}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {ignCorrection ? (
+        <View style={styles.previewCard}>
+          <View style={styles.ignPreviewHeader}>
+            <Text style={styles.previewTitle}>IGN RGE ALTI preview</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Revert IGN elevation correction"
+              onPress={onRevertElevation}
+              disabled={isSaving}
+              style={styles.ignRevertButton}
+            >
+              <Text style={styles.ignRevertButtonText}>Revert</Text>
+            </Pressable>
+          </View>
+          <ComparisonRow
+            label="Elevation Gain"
+            oldValue={oldGainLabel}
+            newValue={newGainLabel}
+            isTrimmed={oldGainLabel !== newGainLabel}
+            styles={styles}
+          />
+          <ComparisonRow
+            label="Altitude Range"
+            oldValue={oldRangeLabel}
+            newValue={newRangeLabel}
+            isTrimmed={oldRangeLabel !== newRangeLabel}
+            styles={styles}
+          />
+          <Text style={styles.ignCaption}>
+            {`1 m DTM · ${ignCorrection.sampledPointCount} points sampled (France)`}
+            {ignCorrection.outsideCoverageCount > 0
+              ? ` · ${ignCorrection.outsideCoverageCount} pts kept from GPS`
+              : ''}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function DetailsTabContent({
@@ -80,6 +215,7 @@ function DetailsTabContent({
   setCustomTypeInputValue,
   onAddCustomType,
   hasStream,
+  hasGps,
   isNoGps,
   isSwim,
   durationMin,
@@ -90,6 +226,17 @@ function DetailsTabContent({
   setDistanceKm,
   elevationGainM,
   setElevationGainM,
+  originalElevationGainM,
+  originalElevLow,
+  originalElevHigh,
+  ignCorrection,
+  savedAltitudeBackup,
+  isCorrectingElevation,
+  ignError,
+  onCorrectElevation,
+  onRevertElevation,
+  onRestoreOriginalAltitude,
+  isSaving,
   theme,
   styles
 }: Readonly<DetailsTabProps>): JSX.Element {
@@ -216,6 +363,23 @@ function DetailsTabContent({
             keyboardType="number-pad"
             style={styles.textInput}
           />
+          {hasGps ? (
+            <IgnElevationSection
+              originalElevationGainM={originalElevationGainM}
+              originalElevLow={originalElevLow}
+              originalElevHigh={originalElevHigh}
+              ignCorrection={ignCorrection}
+              savedAltitudeBackup={savedAltitudeBackup}
+              isCorrectingElevation={isCorrectingElevation}
+              ignError={ignError}
+              onCorrectElevation={onCorrectElevation}
+              onRevertElevation={onRevertElevation}
+              onRestoreOriginalAltitude={onRestoreOriginalAltitude}
+              isSaving={isSaving}
+              theme={theme}
+              styles={styles}
+            />
+          ) : null}
         </View>
       ) : null}
     </>
@@ -733,8 +897,11 @@ function computePatchedMeta(options: Readonly<ComputePatchedMetaOptions>): Activ
 }
 
 interface SaveEditedActivityOptions {
+  originalActivity: Activity;
   patchedMetaActivity: Activity;
   rawStream: StreamSet | null | undefined;
+  effectiveStream: StreamSet | null | undefined;
+  ignCorrection: IgnElevationCorrectionResult | null;
   hasStream: boolean;
   startIndex: number;
   endIndex: number;
@@ -743,20 +910,231 @@ interface SaveEditedActivityOptions {
 }
 
 function saveEditedActivity(options: Readonly<SaveEditedActivityOptions>) {
-  const { patchedMetaActivity, rawStream, hasStream, startIndex, endIndex, totalPoints, onSave } =
-    options;
+  const {
+    originalActivity,
+    patchedMetaActivity,
+    rawStream,
+    effectiveStream,
+    ignCorrection,
+    hasStream,
+    startIndex,
+    endIndex,
+    totalPoints,
+    onSave
+  } = options;
+  if (ignCorrection) {
+    saveOriginalAltitudeBackupIfMissing(originalActivity, rawStream);
+  }
   const isTrimmed =
-    hasStream && Boolean(rawStream) && (startIndex > 0 || endIndex < totalPoints - 1);
-  if (isTrimmed && rawStream) {
+    hasStream && Boolean(effectiveStream) && (startIndex > 0 || endIndex < totalPoints - 1);
+  if (isTrimmed && effectiveStream) {
     const { updatedActivity, trimmedStream } = trimActivityStream(
       patchedMetaActivity,
-      rawStream,
+      effectiveStream,
       startIndex,
       endIndex
     );
     return onSave(updatedActivity, trimmedStream);
   }
+  if (ignCorrection) {
+    return onSave(
+      {
+        ...patchedMetaActivity,
+        elev_high: ignCorrection.elevHigh,
+        elev_low: ignCorrection.elevLow
+      },
+      ignCorrection.encodableStream
+    );
+  }
   return onSave(patchedMetaActivity, undefined);
+}
+
+function useIgnElevationCorrection(
+  visible: boolean,
+  activity: Activity,
+  rawStream: StreamSet | null | undefined,
+  totalPoints: number,
+  setElevationGainM: (v: string) => void,
+  onSave: (updatedActivity: Activity, trimmedStream?: EncodableStreamSet) => Promise<void>,
+  onClose: () => void
+) {
+  const [ignCorrection, setIgnCorrection] = useState<IgnElevationCorrectionResult | null>(null);
+  const [savedAltitudeBackup, setSavedAltitudeBackup] = useState<OriginalAltitudeBackup | null>(
+    null
+  );
+  const [isCorrectingElevation, setIsCorrectingElevation] = useState<boolean>(false);
+  const [ignError, setIgnError] = useState<string | null>(null);
+  const isModalVisibleRef = useRef<boolean>(visible);
+
+  useEffect(() => {
+    isModalVisibleRef.current = visible;
+    if (!visible) {
+      setIgnCorrection(null);
+      setSavedAltitudeBackup(null);
+      setIsCorrectingElevation(false);
+      setIgnError(null);
+      return undefined;
+    }
+
+    let mounted = true;
+    loadOriginalAltitudeBackup(activity.id)
+      .then(backup => {
+        if (!mounted) return;
+        const isAligned = backup !== null && backup.altitude.length === totalPoints;
+        setSavedAltitudeBackup(isAligned ? backup : null);
+      })
+      .catch(() => {
+        if (mounted) setSavedAltitudeBackup(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [visible, activity.id, totalPoints]);
+
+  const handleCorrectElevation = async () => {
+    if (!rawStream || isCorrectingElevation) return;
+    setIsCorrectingElevation(true);
+    setIgnError(null);
+    try {
+      const result = await correctStreamElevationWithIgn(rawStream);
+      if (!isModalVisibleRef.current) return;
+      setIgnCorrection(result);
+      setElevationGainM(String(Math.round(result.totalElevationGainM)));
+      setIsCorrectingElevation(false);
+    } catch (error) {
+      if (!isModalVisibleRef.current) return;
+      const message =
+        error instanceof Error ? error.message : 'Failed to fetch IGN RGE ALTI elevation.';
+      setIgnError(message);
+      setIsCorrectingElevation(false);
+    }
+  };
+
+  const handleRevertElevation = () => {
+    setIgnCorrection(null);
+    setIgnError(null);
+    setElevationGainM(
+      activity.total_elevation_gain !== undefined
+        ? String(Math.round(activity.total_elevation_gain))
+        : ''
+    );
+  };
+
+  const handleRestoreOriginalAltitude = async () => {
+    if (!rawStream || !savedAltitudeBackup || isCorrectingElevation) return;
+    setIsCorrectingElevation(true);
+    setIgnError(null);
+    try {
+      const restoredStream = buildRestoredAltitudeStream(rawStream, savedAltitudeBackup);
+      const restoredActivity: Activity = {
+        ...activity,
+        total_elevation_gain: savedAltitudeBackup.totalElevationGainM,
+        elev_high: savedAltitudeBackup.elevHigh ?? activity.elev_high,
+        elev_low: savedAltitudeBackup.elevLow ?? activity.elev_low
+      };
+      await onSave(restoredActivity, restoredStream);
+      deleteOriginalAltitudeBackup(activity.id);
+      if (!isModalVisibleRef.current) return;
+      setSavedAltitudeBackup(null);
+      setIsCorrectingElevation(false);
+      onClose();
+    } catch {
+      if (!isModalVisibleRef.current) return;
+      setIgnError('Failed to restore original altitude. Please try again.');
+      setIsCorrectingElevation(false);
+    }
+  };
+
+  return {
+    ignCorrection,
+    savedAltitudeBackup,
+    isCorrectingElevation,
+    ignError,
+    handleCorrectElevation,
+    handleRevertElevation,
+    handleRestoreOriginalAltitude
+  };
+}
+
+interface ModalFooterProps {
+  isSaving: boolean;
+  onCancel: () => void;
+  onSave: () => void;
+  styles: ReturnType<typeof createActivityEditModalStyles>;
+}
+
+function ModalFooter({
+  isSaving,
+  onCancel,
+  onSave,
+  styles
+}: Readonly<ModalFooterProps>): JSX.Element {
+  return (
+    <View style={styles.footerButtonsRow}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Cancel editing"
+        onPress={onCancel}
+        disabled={isSaving}
+        style={styles.cancelButton}
+      >
+        <Text style={styles.cancelButtonText}>Cancel</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Save activity changes"
+        onPress={onSave}
+        disabled={isSaving}
+        style={[styles.saveButton, isSaving ? styles.saveButtonDisabled : null]}
+      >
+        <Text style={styles.saveButtonText}>{isSaving ? 'Saving...' : 'Save'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+interface ModalTabsRowProps {
+  activeTab: 'details' | 'trim';
+  onSelectTab: (tab: 'details' | 'trim') => void;
+  styles: ReturnType<typeof createActivityEditModalStyles>;
+}
+
+function ModalTabsRow({
+  activeTab,
+  onSelectTab,
+  styles
+}: Readonly<ModalTabsRowProps>): JSX.Element {
+  return (
+    <View style={styles.tabsRow}>
+      <Pressable
+        accessibilityRole="tab"
+        accessibilityLabel="Details tab"
+        onPress={() => onSelectTab('details')}
+        style={[styles.tabButton, activeTab === 'details' ? styles.tabButtonActive : null]}
+      >
+        <Text
+          style={[
+            styles.tabButtonText,
+            activeTab === 'details' ? styles.tabButtonTextActive : null
+          ]}
+        >
+          Details
+        </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="tab"
+        accessibilityLabel="Trim and shorten tab"
+        onPress={() => onSelectTab('trim')}
+        style={[styles.tabButton, activeTab === 'trim' ? styles.tabButtonActive : null]}
+      >
+        <Text
+          style={[styles.tabButtonText, activeTab === 'trim' ? styles.tabButtonTextActive : null]}
+        >
+          Trim / Shorten
+        </Text>
+      </Pressable>
+    </View>
+  );
 }
 
 export function ActivityEditModal({
@@ -794,6 +1172,25 @@ export function ActivityEditModal({
   const form = useActivityEditForm(visible, activity, totalPoints, hasStream, initialTab);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const {
+    ignCorrection,
+    savedAltitudeBackup,
+    isCorrectingElevation,
+    ignError,
+    handleCorrectElevation,
+    handleRevertElevation,
+    handleRestoreOriginalAltitude
+  } = useIgnElevationCorrection(
+    visible,
+    activity,
+    rawStream,
+    totalPoints,
+    form.setElevationGainM,
+    onSave,
+    onClose
+  );
+
+  const effectiveStream = ignCorrection?.correctedStream ?? rawStream;
 
   const availableSportTypes = useMemo(() => {
     return buildManualTypeList({
@@ -833,28 +1230,45 @@ export function ActivityEditModal({
   ]);
 
   const previewMetrics = useMemo(() => {
-    if (!hasStream || !rawStream || totalPoints < 2) return null;
-    return previewTrimmedActivity(patchedMetaActivity, rawStream, form.startIndex, form.endIndex);
-  }, [hasStream, rawStream, totalPoints, patchedMetaActivity, form.startIndex, form.endIndex]);
+    if (!hasStream || !effectiveStream || totalPoints < 2) return null;
+    return previewTrimmedActivity(
+      patchedMetaActivity,
+      effectiveStream,
+      form.startIndex,
+      form.endIndex
+    );
+  }, [
+    hasStream,
+    effectiveStream,
+    totalPoints,
+    patchedMetaActivity,
+    form.startIndex,
+    form.endIndex
+  ]);
 
   const previewStreams = useMemo(() => {
-    if (!hasStream || !rawStream || totalPoints < 2) {
+    if (!hasStream || !effectiveStream || totalPoints < 2) {
       return {
         keptStream: { coordinates: [], altitude: [], time: [] },
         cutStream: undefined,
         activeCoordinate: null
       };
     }
-    return buildTrimPreviewStreams(rawStream, form.startIndex, form.endIndex, form.activeHandle);
-  }, [hasStream, rawStream, totalPoints, form.startIndex, form.endIndex, form.activeHandle]);
+    return buildTrimPreviewStreams(
+      effectiveStream,
+      form.startIndex,
+      form.endIndex,
+      form.activeHandle
+    );
+  }, [hasStream, effectiveStream, totalPoints, form.startIndex, form.endIndex, form.activeHandle]);
 
   const cutPointMetrics = useMemo(() => {
-    if (!hasStream || !rawStream || totalPoints < 2) return null;
+    if (!hasStream || !effectiveStream || totalPoints < 2) return null;
     const activeIndex = form.activeHandle === 'end' ? form.endIndex : form.startIndex;
-    return computeCutPointMetrics(rawStream, activeIndex, patchedMetaActivity);
+    return computeCutPointMetrics(effectiveStream, activeIndex, patchedMetaActivity);
   }, [
     hasStream,
-    rawStream,
+    effectiveStream,
     totalPoints,
     form.activeHandle,
     form.endIndex,
@@ -891,8 +1305,11 @@ export function ActivityEditModal({
     setErrorMessage(null);
     try {
       await saveEditedActivity({
+        originalActivity: activity,
         patchedMetaActivity,
         rawStream,
+        effectiveStream,
+        ignCorrection,
         hasStream,
         startIndex: form.startIndex,
         endIndex: form.endIndex,
@@ -950,44 +1367,11 @@ export function ActivityEditModal({
           </View>
 
           {hasStream ? (
-            <View style={styles.tabsRow}>
-              <Pressable
-                accessibilityRole="tab"
-                accessibilityLabel="Details tab"
-                onPress={() => form.setActiveTab('details')}
-                style={[
-                  styles.tabButton,
-                  form.activeTab === 'details' ? styles.tabButtonActive : null
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tabButtonText,
-                    form.activeTab === 'details' ? styles.tabButtonTextActive : null
-                  ]}
-                >
-                  Details
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="tab"
-                accessibilityLabel="Trim and shorten tab"
-                onPress={() => form.setActiveTab('trim')}
-                style={[
-                  styles.tabButton,
-                  form.activeTab === 'trim' ? styles.tabButtonActive : null
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.tabButtonText,
-                    form.activeTab === 'trim' ? styles.tabButtonTextActive : null
-                  ]}
-                >
-                  Trim / Shorten
-                </Text>
-              </Pressable>
-            </View>
+            <ModalTabsRow
+              activeTab={form.activeTab}
+              onSelectTab={form.setActiveTab}
+              styles={styles}
+            />
           ) : null}
 
           <ScrollView
@@ -1011,6 +1395,7 @@ export function ActivityEditModal({
                   void handleAddCustomType();
                 }}
                 hasStream={hasStream}
+                hasGps={hasGps}
                 isNoGps={isNoGps}
                 isSwim={isSwim}
                 durationMin={form.durationMin}
@@ -1021,6 +1406,21 @@ export function ActivityEditModal({
                 setDistanceKm={form.setDistanceKm}
                 elevationGainM={form.elevationGainM}
                 setElevationGainM={form.setElevationGainM}
+                originalElevationGainM={activity.total_elevation_gain ?? 0}
+                originalElevLow={activity.elev_low}
+                originalElevHigh={activity.elev_high}
+                ignCorrection={ignCorrection}
+                savedAltitudeBackup={savedAltitudeBackup}
+                isCorrectingElevation={isCorrectingElevation}
+                ignError={ignError}
+                onCorrectElevation={() => {
+                  void handleCorrectElevation();
+                }}
+                onRevertElevation={handleRevertElevation}
+                onRestoreOriginalAltitude={() => {
+                  void handleRestoreOriginalAltitude();
+                }}
+                isSaving={isSaving}
                 theme={theme}
                 styles={styles}
               />
@@ -1055,26 +1455,12 @@ export function ActivityEditModal({
             {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
           </ScrollView>
 
-          <View style={styles.footerButtonsRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Cancel editing"
-              onPress={onClose}
-              disabled={isSaving}
-              style={styles.cancelButton}
-            >
-              <Text style={styles.cancelButtonText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Save activity changes"
-              onPress={handleSavePress}
-              disabled={isSaving}
-              style={[styles.saveButton, isSaving ? styles.saveButtonDisabled : null]}
-            >
-              <Text style={styles.saveButtonText}>{isSaving ? 'Saving...' : 'Save'}</Text>
-            </Pressable>
-          </View>
+          <ModalFooter
+            isSaving={isSaving}
+            onCancel={onClose}
+            onSave={handleSavePress}
+            styles={styles}
+          />
         </View>
       </KeyboardAvoidingView>
     </Modal>

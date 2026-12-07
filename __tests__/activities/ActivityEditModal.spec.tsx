@@ -23,6 +23,22 @@ jest.mock('@/features/activities/services/manualEntryPrefs', () => ({
   addCustomManualEntryType: jest.fn().mockResolvedValue([])
 }));
 
+const mockCorrectStreamElevationWithIgn = jest.fn();
+jest.mock('@/features/activities/services/ignElevation', () => ({
+  correctStreamElevationWithIgn: (...args: unknown[]) => mockCorrectStreamElevationWithIgn(...args)
+}));
+
+const mockSaveOriginalAltitudeBackupIfMissing = jest.fn().mockReturnValue(true);
+const mockLoadOriginalAltitudeBackup = jest.fn().mockResolvedValue(null);
+const mockDeleteOriginalAltitudeBackup = jest.fn();
+jest.mock('@/features/activities/services/altitudeBackup', () => ({
+  ...jest.requireActual('@/features/activities/services/altitudeBackup'),
+  saveOriginalAltitudeBackupIfMissing: (...args: unknown[]) =>
+    mockSaveOriginalAltitudeBackupIfMissing(...args),
+  loadOriginalAltitudeBackup: (...args: unknown[]) => mockLoadOriginalAltitudeBackup(...args),
+  deleteOriginalAltitudeBackup: (...args: unknown[]) => mockDeleteOriginalAltitudeBackup(...args)
+}));
+
 jest.mock('@/features/maps/components/MiniMapComponent', () => {
   const { View, Text } = jest.requireActual('react-native');
   return function MockMiniMap() {
@@ -263,5 +279,141 @@ describe('ActivityEditModal', () => {
 
     expect(mockOnClose).toHaveBeenCalled();
     expect(mockOnSave).not.toHaveBeenCalled();
+  });
+
+  it('fetches IGN RGE ALTI elevation, previews diff, allows revert, and persists corrected stream on Save', async () => {
+    const correctedAltitude = [212, 212.2, 212.4, 212.5, 212.6, 212.8];
+    const encodableStream = {
+      latlng: mockStream.latlng,
+      time: mockStream.time,
+      altitude: {
+        data: correctedAltitude,
+        series_type: 'distance',
+        original_size: 6,
+        resolution: 'high'
+      }
+    };
+    mockCorrectStreamElevationWithIgn.mockResolvedValue({
+      altitude: correctedAltitude,
+      totalElevationGainM: 4,
+      elevHigh: 212.8,
+      elevLow: 212,
+      sampledPointCount: 6,
+      outsideCoverageCount: 0,
+      correctedStream: { ...mockStream, altitude: encodableStream.altitude },
+      encodableStream
+    });
+
+    const { getByLabelText, getByDisplayValue, getByText, queryByText } = render(
+      <ActivityEditModal
+        visible={true}
+        activity={mockActivity}
+        globalActivities={[mockActivity]}
+        rawStream={mockStream}
+        onClose={mockOnClose}
+        onSave={mockOnSave}
+      />
+    );
+
+    const ignBtn = getByLabelText('Correct elevation with IGN RGE ALTI');
+    await act(async () => {
+      fireEvent.press(ignBtn);
+    });
+
+    expect(mockCorrectStreamElevationWithIgn).toHaveBeenCalledWith(mockStream);
+    expect(getByText('IGN RGE ALTI preview')).toBeTruthy();
+    expect(getByDisplayValue('4')).toBeTruthy();
+
+    // Revert restores original elevation gain and hides preview
+    const revertBtn = getByLabelText('Revert IGN elevation correction');
+    fireEvent.press(revertBtn);
+    expect(queryByText('IGN RGE ALTI preview')).toBeNull();
+    expect(getByDisplayValue('30')).toBeTruthy();
+
+    // Apply again and Save
+    await act(async () => {
+      fireEvent.press(ignBtn);
+    });
+    const saveBtn = getByLabelText('Save activity changes');
+    await act(async () => {
+      fireEvent.press(saveBtn);
+    });
+
+    expect(mockOnSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        total_elevation_gain: 4,
+        elev_high: 212.8,
+        elev_low: 212
+      }),
+      encodableStream
+    );
+    expect(mockSaveOriginalAltitudeBackupIfMissing).toHaveBeenCalledWith(mockActivity, mockStream);
+    expect(mockOnClose).toHaveBeenCalled();
+  });
+
+  it('offers post-save Revert when an original altitude backup exists and restores it on press', async () => {
+    const savedBackup = {
+      activityId: mockActivity.id,
+      savedAtIso: '2026-12-07T08:00:00.000Z',
+      altitude: [70, 75, 80, 85, 90, 95],
+      totalElevationGainM: 740,
+      elevHigh: 95,
+      elevLow: 70
+    };
+    mockLoadOriginalAltitudeBackup.mockResolvedValueOnce(savedBackup);
+
+    const { findByLabelText } = render(
+      <ActivityEditModal
+        visible={true}
+        activity={{ ...mockActivity, total_elevation_gain: 4 }}
+        globalActivities={[mockActivity]}
+        rawStream={mockStream}
+        onClose={mockOnClose}
+        onSave={mockOnSave}
+      />
+    );
+
+    const restoreBtn = await findByLabelText('Restore original recorded altitude');
+    await act(async () => {
+      fireEvent.press(restoreBtn);
+    });
+
+    expect(mockOnSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        total_elevation_gain: 740,
+        elev_high: 95,
+        elev_low: 70
+      }),
+      expect.objectContaining({
+        altitude: expect.objectContaining({
+          data: [70, 75, 80, 85, 90, 95]
+        })
+      })
+    );
+    expect(mockDeleteOriginalAltitudeBackup).toHaveBeenCalledWith(mockActivity.id);
+    expect(mockOnClose).toHaveBeenCalled();
+  });
+
+  it('displays an inline error when IGN RGE ALTI lookup fails', async () => {
+    mockCorrectStreamElevationWithIgn.mockRejectedValue(
+      new Error('No IGN RGE ALTI data available for this track (outside France coverage).')
+    );
+
+    const { getByLabelText, getByText } = render(
+      <ActivityEditModal
+        visible={true}
+        activity={mockActivity}
+        globalActivities={[mockActivity]}
+        rawStream={mockStream}
+        onClose={mockOnClose}
+        onSave={mockOnSave}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.press(getByLabelText('Correct elevation with IGN RGE ALTI'));
+    });
+
+    expect(getByText(/outside France coverage/)).toBeTruthy();
   });
 });

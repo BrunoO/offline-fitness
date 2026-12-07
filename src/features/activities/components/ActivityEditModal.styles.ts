@@ -337,5 +337,63 @@ export const createActivityEditModalStyles = (theme: ReturnType<typeof useTheme>
       fontSize: 14,
       fontWeight: '700',
       color: theme.onPrimary
+    },
+    ignButton: {
+      marginTop: 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.primary,
+      backgroundColor: theme.surfaceMuted
+    },
+    ignButtonDisabled: {
+      opacity: 0.6
+    },
+    ignButtonText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.primary
+    },
+    ignPreviewHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 6
+    },
+    ignRevertButton: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6
+    },
+    ignRevertButtonText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.primary
+    },
+    ignCaption: {
+      fontSize: 11,
+      color: theme.textMuted,
+      marginTop: 6
+    },
+    ignRestoreButton: {
+      marginTop: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.surface
+    },
+    ignRestoreButtonText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.text
     }
   });
