@@ -137,11 +137,35 @@ describe('accessibility floor', () => {
     });
   });
 
-  it('keeps Alpine primary and success soft tints distinct in both schemes', () => {
-    SCHEMES.forEach(scheme => {
-      const alpine = resolveThemeById('alpine', scheme);
-      expect(alpine.primarySoft).not.toBe(alpine.successSoft);
-      expect(alpine.primary).not.toBe(alpine.success);
+  it('keeps primary vs. success and soft tints perceptually distinct in every non-legacy palette', () => {
+    const toLab = (hex: string): [number, number, number] => {
+      const v = hex.replace('#', '');
+      const [r, g, b] = [0, 2, 4].map(o => {
+        const c = parseInt(v.slice(o, o + 2), 16) / 255;
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      });
+      const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+      const x = f((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047);
+      const y = f(r * 0.2126 + g * 0.7152 + b * 0.0722);
+      const z = f((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
+      return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+    };
+    const deltaE = (a: string, b: string): number => {
+      const [l1, a1, b1] = toLab(a);
+      const [l2, a2, b2] = toLab(b);
+      return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+    };
+
+    PALETTE_ORDER.filter(id => !EXEMPT.includes(id)).forEach(id => {
+      SCHEMES.forEach(scheme => {
+        const theme = resolveThemeById(id, scheme);
+        // Goal-met (success) and goal-not-met (primary) must be clearly distinguishable.
+        expect(deltaE(theme.primary, theme.success)).toBeGreaterThanOrEqual(45);
+        // Soft tints (Weekly Stats legend, RecentYears max row) must not collapse together.
+        expect(deltaE(theme.primarySoft, theme.successSoft)).toBeGreaterThanOrEqual(8);
+        // All 4 quarterly chart tints must be unique so adjacent quarters never collide.
+        expect(new Set(theme.chartTints).size).toBe(4);
+      });
     });
   });
 

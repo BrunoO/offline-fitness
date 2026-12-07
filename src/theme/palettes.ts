@@ -79,12 +79,12 @@ const terracotta: PaletteDefinition = {
   success: { light: '#15803D', dark: '#4ADE80' },
   successSoft: { light: '#ECFDF5', dark: '#10281A' },
   chartSeries: {
-    light: ['#B45309', '#7C3AED', '#2563EB', '#0F766E', '#B91C1C', '#A16207'],
-    dark: ['#FBBF24', '#C4B5FD', '#60A5FA', '#2DD4BF', '#F87171', '#FCD34D']
+    light: ['#B45309', '#7C3AED', '#2563EB', '#0F766E', '#B91C1C', '#4D7C0F'],
+    dark: ['#FBBF24', '#C4B5FD', '#60A5FA', '#2DD4BF', '#F87171', '#A3E635']
   },
   chartTints: {
-    light: ['#ffedd5', '#fed7aa', '#ffedd5', '#fef3c7'],
-    dark: ['#2b1f10', '#33230f', '#2b1f10', '#2b2410']
+    light: ['#ffedd5', '#fef3c7', '#e0f2fe', '#dcfce7'],
+    dark: ['#2b1f10', '#2b2610', '#132638', '#12291c']
   }
 };
 
@@ -98,12 +98,12 @@ const crimson: PaletteDefinition = {
   success: { light: '#15803D', dark: '#4ADE80' },
   successSoft: { light: '#ECFDF5', dark: '#10281A' },
   chartSeries: {
-    light: ['#A61B29', '#7C3AED', '#2563EB', '#0F766E', '#B45309', '#BE123C'],
-    dark: ['#FB7185', '#C4B5FD', '#60A5FA', '#2DD4BF', '#FBBF24', '#FDA4AF']
+    light: ['#A61B29', '#7C3AED', '#2563EB', '#0F766E', '#B45309', '#475569'],
+    dark: ['#FB7185', '#C4B5FD', '#60A5FA', '#2DD4BF', '#FBBF24', '#94A3B8']
   },
   chartTints: {
-    light: ['#ffe4e6', '#fce7f3', '#ffe4e6', '#fee2e2'],
-    dark: ['#2c1418', '#2c1424', '#2c1418', '#2b1618']
+    light: ['#ffe4e6', '#fce7f3', '#fef3c7', '#e0e7ff'],
+    dark: ['#2c1418', '#2a1628', '#2b2210', '#1c2238']
   }
 };
 
@@ -120,8 +120,8 @@ const colorblind: PaletteDefinition = {
   primary: { light: '#005F99', dark: '#56B4E9' },
   primaryPressed: { light: '#004A78', dark: '#7CC6F0' },
   primarySoft: { light: '#E6F3FA', dark: '#13293A' },
-  success: { light: '#006B76', dark: '#45C4B0' },
-  successSoft: { light: '#E6F6F7', dark: '#102B29' },
+  success: { light: '#007A5E', dark: '#34C69B' },
+  successSoft: { light: '#DFF6EE', dark: '#0E2D24' },
   danger: { light: '#B84300', dark: '#F58242' },
   chartReverse: { light: '#992B76', dark: '#E084C1' },
   chartSeries: {
@@ -129,8 +129,8 @@ const colorblind: PaletteDefinition = {
     dark: ['#56B4E9', '#F0B429', '#45C4B0', '#F58242', '#E084C1', '#9AD1F5']
   },
   chartTints: {
-    light: ['#e6f3fa', '#fef3c7', '#e6f6f7', '#fae8f5'],
-    dark: ['#13293a', '#2b2410', '#102b29', '#2c1726']
+    light: ['#e6f3fa', '#fef3c7', '#dff6ee', '#fae8f5'],
+    dark: ['#13293a', '#2b2410', '#0e2d24', '#2c1726']
   },
   heartRateZones: {
     light: ['#005F99', '#007A5E', '#9E6B00', '#C44D00', '#992B76'],
