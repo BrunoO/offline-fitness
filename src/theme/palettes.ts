@@ -56,9 +56,9 @@ const alpine: PaletteDefinition = {
   label: 'Alpine',
   primary: { light: '#0F766E', dark: '#2DD4BF' },
   primaryPressed: { light: '#115E59', dark: '#5EEAD4' },
-  primarySoft: { light: '#ECFDF5', dark: '#0D2B28' },
-  success: { light: '#15803D', dark: '#4ADE80' },
-  successSoft: { light: '#ECFDF5', dark: '#10281A' },
+  primarySoft: { light: '#E0F7F5', dark: '#0D2B28' },
+  success: { light: '#4D7C0F', dark: '#A3E635' },
+  successSoft: { light: '#ECFCCB', dark: '#1C2A0E' },
   chartSeries: {
     light: ['#0F766E', '#0891B2', '#2563EB', '#7C3AED', '#B45309', '#BE123C'],
     dark: ['#2DD4BF', '#22D3EE', '#60A5FA', '#A78BFA', '#FBBF24', '#FB7185']

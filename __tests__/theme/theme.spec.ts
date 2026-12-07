@@ -107,14 +107,22 @@ describe('accessibility floor', () => {
         // Body text and labels need 4.5:1 against the card they sit on.
         expect(contrast(theme.primary, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.onPrimary, theme.primary)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(theme.onPrimary, theme.success)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.success, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.danger, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.text, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.textMuted, theme.surface)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.textStrong, theme.primarySoft)).toBeGreaterThanOrEqual(4.5);
         expect(contrast(theme.textStrong, theme.successSoft)).toBeGreaterThanOrEqual(4.5);
+        // Weekly stats legend titles sit in primary/success over their soft fills.
+        expect(contrast(theme.primary, theme.primarySoft)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(theme.success, theme.successSoft)).toBeGreaterThanOrEqual(4.5);
         // Reverse-direction marker is used for dots and for its card label.
         expect(contrast(theme.chartReverse, theme.surface)).toBeGreaterThanOrEqual(4.5);
+
+        // Calendar activity day fills sit on surfaceAlt and need >= 3:1 visibility.
+        expect(contrast(theme.primary, theme.surfaceAlt)).toBeGreaterThanOrEqual(3);
+        expect(contrast(theme.success, theme.surfaceAlt)).toBeGreaterThanOrEqual(3);
 
         // Chart fills only need to be distinguishable: 3:1.
         theme.chartSeries.forEach(series => {
@@ -126,6 +134,14 @@ describe('accessibility floor', () => {
           expect(contrast(zoneColor, theme.surfaceSunken)).toBeGreaterThanOrEqual(3);
         });
       });
+    });
+  });
+
+  it('keeps Alpine primary and success soft tints distinct in both schemes', () => {
+    SCHEMES.forEach(scheme => {
+      const alpine = resolveThemeById('alpine', scheme);
+      expect(alpine.primarySoft).not.toBe(alpine.successSoft);
+      expect(alpine.primary).not.toBe(alpine.success);
     });
   });
 

@@ -95,7 +95,25 @@ export function ActivityCalendarPeriod({
       }
     };
 
-    const marks: { [key: string]: object } = {};
+    interface PeriodMarking {
+      color?: string;
+      textColor?: string;
+      startingDay?: boolean;
+      endingDay?: boolean;
+      today?: boolean;
+      marked?: boolean;
+      dotColor?: string;
+      selected?: boolean;
+      selectedColor?: string;
+      selectedTextColor?: string;
+      customContainerStyle?: {
+        backgroundColor?: string;
+        borderWidth?: number;
+        borderColor?: string;
+      };
+    }
+
+    const marks: Record<string, PeriodMarking> = {};
 
     // Get today's date in YYYY-MM-DD format (device-local "today" is correct here)
     const today = deviceTodayLocalDateString();
@@ -155,25 +173,35 @@ export function ActivityCalendarPeriod({
       return result;
     };
 
-    // Process all streaks in a single pass - with weekly goal color coding
+    // Process all streaks in a single pass - with weekly goal color coding.
+    // Solid primary/success fills guarantee >= 3:1 visibility against surfaceAlt
+    // and >= 4.5:1 text contrast with onPrimary across all palettes and schemes.
     streaks.forEach(streak => {
-      streak.forEach(streakDate => {
+      streak.forEach((streakDate, index) => {
         const goalAchieved = getGoalAchievement(streakDate);
-        const streakColor = goalAchieved ? theme.successSoft : theme.primarySoft;
+        const streakColor = goalAchieved ? theme.success : theme.primary;
         marks[streakDate] = {
           color: streakColor,
-          textColor: theme.textStrong
+          textColor: theme.onPrimary,
+          startingDay: index === 0,
+          endingDay: index === streak.length - 1
         };
       });
     });
 
     // Add today indicator
-    if (marks[today]) {
+    if (marks[today]?.color) {
       marks[today] = {
         ...marks[today],
         today: true,
         marked: true,
-        dotColor: theme.primary
+        dotColor: theme.onPrimary,
+        // Preserve the activity fill so PeriodDay's todayBackgroundColor does not
+        // paint surfaceMuted behind onPrimary text on middle streak days.
+        customContainerStyle: {
+          ...marks[today].customContainerStyle,
+          backgroundColor: marks[today].color
+        }
       };
     } else {
       marks[today] = {
@@ -184,18 +212,26 @@ export function ActivityCalendarPeriod({
     }
 
     // Handle selected date
-    if (marks[selectedDate]) {
+    if (marks[selectedDate]?.color) {
       marks[selectedDate] = {
         ...marks[selectedDate],
         selected: true,
-        selectedColor: theme.primary,
-        selectedTextColor: theme.onPrimary
+        customContainerStyle: {
+          ...marks[selectedDate].customContainerStyle,
+          borderWidth: 2,
+          borderColor: theme.textStrong
+        }
       };
     } else {
       marks[selectedDate] = {
+        ...marks[selectedDate],
         selected: true,
-        selectedColor: theme.primary,
-        selectedTextColor: theme.onPrimary
+        textColor: theme.textStrong,
+        customContainerStyle: {
+          ...marks[selectedDate]?.customContainerStyle,
+          borderWidth: 2,
+          borderColor: theme.primary
+        }
       };
     }
 

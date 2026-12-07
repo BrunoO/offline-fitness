@@ -57,6 +57,7 @@ const Item = ({
   const chartTheme = useMemo(() => createChartTheme(theme), [theme]);
   const goalAchieved = weeklyGoalAchieved(activities, weeklyGoal);
   const legend =
+    (goalAchieved ? '✓ ' : '') +
     '🕐 ' +
     seconds_to_label(extraValues.get('totalH')!) +
     ' 📏 ' +
@@ -97,7 +98,7 @@ const Item = ({
             },
             title: {
               fontSize: 14,
-              stroke: computeStroke(theme, goalAchieved),
+              fill: computeStroke(theme, goalAchieved),
               fontWeight: '600'
             }
           }}
