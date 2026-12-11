@@ -126,18 +126,31 @@ function findNearestValidElevation(
   return null;
 }
 
-function resolveInterpolatedValue(
-  index: number,
-  leftIdx: number,
-  rightIdx: number,
-  distance: number,
-  leftDist: number,
-  rightDist: number,
-  leftEle: number | null,
-  rightEle: number | null,
-  fallback: number | undefined,
-  nearestValid: number | null
-): { value: number; isOutside: boolean } {
+interface InterpolatedValueParams {
+  index: number;
+  leftIdx: number;
+  rightIdx: number;
+  distance: number;
+  leftDist: number;
+  rightDist: number;
+  leftEle: number | null;
+  rightEle: number | null;
+  fallback: number | undefined;
+  nearestValid: number | null;
+}
+
+function resolveInterpolatedValue({
+  index,
+  leftIdx,
+  rightIdx,
+  distance,
+  leftDist,
+  rightDist,
+  leftEle,
+  rightEle,
+  fallback,
+  nearestValid
+}: InterpolatedValueParams): { value: number; isOutside: boolean } {
   if (index === leftIdx && leftEle !== null) {
     return { value: leftEle, isOutside: false };
   }
@@ -184,18 +197,18 @@ export function interpolateElevations(
         ? findNearestValidElevation(sampleElevations, seg)
         : null;
 
-    const { value, isOutside } = resolveInterpolatedValue(
-      i,
+    const { value, isOutside } = resolveInterpolatedValue({
+      index: i,
       leftIdx,
       rightIdx,
-      distances[i],
-      distances[leftIdx],
-      distances[rightIdx],
+      distance: distances[i],
+      leftDist: distances[leftIdx],
+      rightDist: distances[rightIdx],
       leftEle,
       rightEle,
-      fallbackAltitude?.[i],
+      fallback: fallbackAltitude?.[i],
       nearestValid
-    );
+    });
     if (isOutside) {
       outsideCoverageCount += 1;
     }
