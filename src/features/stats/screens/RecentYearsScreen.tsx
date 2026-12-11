@@ -588,6 +588,15 @@ function SportMixChart({
  * @param {string[]} headers - The table headers
  * @returns {Map<string, number>} Map of "row,col" positions that contain max values
  */
+function parseFormattedCellValue(cell: string): number {
+  const trimmed = cell.trim();
+  const hhmm = /^(\d+):(\d{2})$/.exec(trimmed);
+  if (hhmm) {
+    return Number(hhmm[1]) * 60 + Number(hhmm[2]);
+  }
+  return Number.parseFloat(trimmed.replaceAll(/\s+/g, ''));
+}
+
 function findMaxValuePositions(data: string[][], headers: string[]): Map<string, number> {
   const maxPositions = new Map<string, number>();
   if (data.length === 0) return maxPositions;
@@ -599,7 +608,7 @@ function findMaxValuePositions(data: string[][], headers: string[]): Map<string,
 
     // Find max value in this column (exclude last row which is Total)
     for (let row = 0; row < data.length - 1; row++) {
-      const value = Number.parseFloat(data[row][col]);
+      const value = parseFormattedCellValue(data[row][col]);
       if (!Number.isNaN(value) && value > maxValue) {
         maxValue = value;
         maxRow = row;

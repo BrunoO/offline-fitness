@@ -14,11 +14,15 @@ import type { LiveStats } from './gpsTracker';
  * exists yet, the elapsed time is derived from the wall clock so the timer
  * starts immediately even before the first fix.
  */
-export function tickLiveStats(prev: LiveStats | null, startedAtUtcMs: number): LiveStats {
+export function tickLiveStats(
+  prev: LiveStats | null,
+  startedAtUtcMs: number,
+  stepSec = 1
+): LiveStats {
   if (prev !== null) {
     return {
       ...prev,
-      elapsedSec: prev.elapsedSec + 1
+      elapsedSec: prev.elapsedSec + stepSec
     };
   }
   return {

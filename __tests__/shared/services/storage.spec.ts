@@ -35,7 +35,7 @@ const mockedSimpleLogger = simpleLogger as jest.Mocked<typeof simpleLogger>;
 
 describe('storage', () => {
   afterEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
   });
 
   describe('storeIntValue and retrieveIntValue', () => {
@@ -151,7 +151,7 @@ describe('storage', () => {
       const key = 'test_str_key';
       const value = 'hello';
       const error = new Error('Storage failed');
-      (AsyncStorage.setItem as jest.Mock).mockRejectedValue(error);
+      (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(error);
 
       await storeStringValue(key, value);
 
@@ -161,7 +161,7 @@ describe('storage', () => {
     it('should log an error and return "" if retrieving a string value fails', async () => {
       const key = 'test_str_key';
       const error = new Error('Storage failed');
-      (AsyncStorage.getItem as jest.Mock).mockRejectedValue(error);
+      (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(error);
 
       const result = await retrieveStringValue(key);
 
@@ -259,25 +259,25 @@ describe('storage', () => {
       expect(AsyncStorage.multiRemove).toHaveBeenCalledWith([activityKey1, activityKey2]);
     });
 
-    it('should log an error if multiSet fails', async () => {
+    it('should log and rethrow if multiSet fails', async () => {
       const activities = [activity1, activity2];
       const error = new Error('Storage failed');
       (AsyncStorage.multiSet as jest.Mock).mockRejectedValue(error);
-      await storeMultiActivities(activities);
+      await expect(storeMultiActivities(activities)).rejects.toThrow('Storage failed');
       expect(mockedSimpleLogger.error).toHaveBeenCalledWith(`ERROR saving activities ${error}`);
     });
 
-    it('should log an error if setItem fails for a single activity', async () => {
+    it('should log and rethrow if setItem fails for a single activity', async () => {
       const error = new Error('Storage failed');
       (AsyncStorage.setItem as jest.Mock).mockRejectedValue(error);
-      await storeActivity(activity1);
+      await expect(storeActivity(activity1)).rejects.toThrow('Storage failed');
       expect(mockedSimpleLogger.error).toHaveBeenCalledWith(`ERROR saving activity ${error}`);
     });
 
-    it('should log an error if removeItem fails', async () => {
+    it('should log and rethrow if removeItem fails', async () => {
       const error = new Error('Storage failed');
       (AsyncStorage.removeItem as jest.Mock).mockRejectedValue(error);
-      await removeActivity(activity1);
+      await expect(removeActivity(activity1)).rejects.toThrow('Storage failed');
       expect(mockedSimpleLogger.error).toHaveBeenCalledWith(`ERROR removing activity ${error}`);
     });
 

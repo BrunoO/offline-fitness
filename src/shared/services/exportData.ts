@@ -14,15 +14,26 @@ const activitiesToCSV = (activities: Activity[]): string => {
   return Papa.unparse(activities);
 };
 
+const escapeXml = (value: string): string =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+
 // Function to generate GPX from a stream
 const streamToGPX = (activity: Activity, stream: StreamSet): string => {
+  const safeName = escapeXml(activity.name ?? '');
   const points =
     (stream.latlng?.data as unknown as [number, number][])
       ?.map((latlng: [number, number], index) => {
         const time = new Date(
           new Date(activity.start_date_utc).getTime() + (stream.time?.data?.[index] || 0) * 1000
         ).toISOString();
-        const ele = stream.altitude ? `<ele>${stream.altitude.data[index]}</ele>` : '';
+        const eleValue = stream.altitude?.data?.[index];
+        const ele =
+          typeof eleValue === 'number' && Number.isFinite(eleValue) ? `<ele>${eleValue}</ele>` : '';
         return `<trkpt lat="${latlng[0]}" lon="${latlng[1]}">${ele}<time>${time}</time></trkpt>`;
       })
       .join('\n') || '';
@@ -30,11 +41,11 @@ const streamToGPX = (activity: Activity, stream: StreamSet): string => {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="OfflineFitness" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">
   <metadata>
-    <name>${activity.name}</name>
+    <name>${safeName}</name>
     <time>${activity.start_date_utc}</time>
   </metadata>
   <trk>
-    <name>${activity.name}</name>
+    <name>${safeName}</name>
     <trkseg>
       ${points}
     </trkseg>

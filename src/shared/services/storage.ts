@@ -139,6 +139,7 @@ export const storeMultiActivities = async (activities: Activity[]): Promise<void
     await AsyncStorage.multiSet(toStore);
   } catch (e) {
     simpleLogger.error('ERROR saving activities ' + e);
+    throw e;
   }
 };
 
@@ -152,6 +153,7 @@ export const storeActivity = async (activity: Activity): Promise<void> => {
     await AsyncStorage.setItem(makeActivityKey(activity), jsonValue);
   } catch (e) {
     simpleLogger.error('ERROR saving activity ' + e);
+    throw e;
   }
 };
 
@@ -164,6 +166,7 @@ export const removeActivity = async (activity: Activity): Promise<void> => {
     await AsyncStorage.removeItem(makeActivityKey(activity));
   } catch (e) {
     simpleLogger.error('ERROR removing activity ' + e);
+    throw e;
   }
 };
 

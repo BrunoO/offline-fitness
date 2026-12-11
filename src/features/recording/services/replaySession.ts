@@ -685,7 +685,11 @@ function averageHeartRate(samples: HeartRateSample[]): number | undefined {
 
 function maxHeartRate(samples: HeartRateSample[]): number | undefined {
   if (samples.length === 0) return undefined;
-  return Math.max(...samples.map(s => s.bpm));
+  let maxBpm = samples[0].bpm;
+  for (let i = 1; i < samples.length; i++) {
+    if (samples[i].bpm > maxBpm) maxBpm = samples[i].bpm;
+  }
+  return maxBpm;
 }
 
 function buildStreamSet(ctx: ReplayContext): EncodableStreamSet {

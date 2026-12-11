@@ -188,6 +188,7 @@ export default function FlyoverControls({
                 testID={`flyover-elevation-bar-${bar.slotIndex}`}
                 style={styles.sparklineBarTouch}
                 onPress={() => {
+                  onSlidingStart?.();
                   onSeek(bar.progress);
                   onSlidingComplete?.(bar.progress);
                 }}

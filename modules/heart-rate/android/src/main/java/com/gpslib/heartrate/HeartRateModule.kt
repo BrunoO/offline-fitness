@@ -20,6 +20,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.Promise
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -33,6 +34,7 @@ class HeartRateModule : Module() {
   private var gatt: BluetoothGatt? = null
   private var connectedDeviceId: String? = null
   private var scanning = false
+  private var scanTimeoutJob: Job? = null
 
   private val hrServiceUuid = UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb")
   private val hrMeasurementUuid = UUID.fromString("00002a37-0000-1000-8000-00805f9b34fb")
@@ -46,6 +48,8 @@ class HeartRateModule : Module() {
     Events("onDeviceFound", "onScanStateChanged", "onConnectionStateChanged", "onHeartRate", "onBatteryLevel")
 
     OnDestroy {
+      scanTimeoutJob?.cancel()
+      scanTimeoutJob = null
       try { scanner?.stopScan(scanCallback) } catch (_: Exception) {}
       scanning = false
       try { gatt?.disconnect() } catch (_: Exception) {}
@@ -77,7 +81,8 @@ class HeartRateModule : Module() {
         .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
         .build()
       scanner?.startScan(null, settings, scanCallback)
-      scope.launch {
+      scanTimeoutJob?.cancel()
+      scanTimeoutJob = scope.launch {
         delay(10000)
         stopScanInternal()
       }
@@ -92,6 +97,12 @@ class HeartRateModule : Module() {
       val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
       bluetoothAdapter = manager.adapter
       val device = bluetoothAdapter?.getRemoteDevice(deviceId) ?: throw Exception("Unknown device")
+      gatt?.let { existing ->
+        try { existing.disconnect() } catch (_: Exception) {}
+        try { existing.close() } catch (_: Exception) {}
+      }
+      gatt = null
+      connectedDeviceId = null
       sendEvent("onConnectionStateChanged", mapOf("deviceId" to deviceId, "state" to "connecting"))
       gatt = device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
@@ -131,6 +142,8 @@ class HeartRateModule : Module() {
       ))
     }
     override fun onScanFailed(errorCode: Int) {
+      scanTimeoutJob?.cancel()
+      scanTimeoutJob = null
       scanning = false
       sendEvent("onScanStateChanged", mapOf("scanning" to false))
       Log.e("HeartRate", "Scan failed: $errorCode")
@@ -138,10 +151,20 @@ class HeartRateModule : Module() {
   }
 
   private fun stopScanInternal() {
+    scanTimeoutJob?.cancel()
+    scanTimeoutJob = null
     if (!scanning) return
     scanning = false
     try { scanner?.stopScan(scanCallback) } catch (_: Exception) {}
     sendEvent("onScanStateChanged", mapOf("scanning" to false))
+  }
+
+  private fun readBatteryLevel(targetGatt: BluetoothGatt) {
+    val batteryService = targetGatt.getService(batteryServiceUuid)
+    val batteryChar = batteryService?.getCharacteristic(batteryLevelUuid)
+    if (batteryChar != null) {
+      targetGatt.readCharacteristic(batteryChar)
+    }
   }
 
   private val gattCallback = object : BluetoothGattCallback() {
@@ -153,9 +176,11 @@ class HeartRateModule : Module() {
         sendEvent("onConnectionStateChanged", mapOf("deviceId" to id, "state" to "connected"))
         gatt.discoverServices()
       } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-        connectedDeviceId = null
-        this@HeartRateModule.gatt = null
-        sendEvent("onConnectionStateChanged", mapOf("deviceId" to id, "state" to "disconnected"))
+        if (this@HeartRateModule.gatt === gatt) {
+          connectedDeviceId = null
+          this@HeartRateModule.gatt = null
+          sendEvent("onConnectionStateChanged", mapOf("deviceId" to id, "state" to "disconnected"))
+        }
         try { gatt.close() } catch (_: Exception) {}
       }
     }
@@ -164,15 +189,20 @@ class HeartRateModule : Module() {
       val characteristic = service.getCharacteristic(hrMeasurementUuid) ?: return
       gatt.setCharacteristicNotification(characteristic, true)
       val descriptor = characteristic.getDescriptor(cccdUuid)
-      descriptor?.let {
-        it.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        gatt.writeDescriptor(it)
+      if (descriptor != null) {
+        descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        // Battery read is chained in onDescriptorWrite because Android BLE only
+        // permits one in-flight GATT operation at a time.
+        if (!gatt.writeDescriptor(descriptor)) {
+          readBatteryLevel(gatt)
+        }
+      } else {
+        readBatteryLevel(gatt)
       }
-
-      val batteryService = gatt.getService(batteryServiceUuid)
-      val batteryChar = batteryService?.getCharacteristic(batteryLevelUuid)
-      if (batteryChar != null) {
-        gatt.readCharacteristic(batteryChar)
+    }
+    override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+      if (descriptor.uuid == cccdUuid) {
+        readBatteryLevel(gatt)
       }
     }
     override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {

@@ -799,10 +799,6 @@ function useActivityEditForm(
         ? String(Math.round(activity.total_elevation_gain))
         : ''
     );
-    setStartIndex(0);
-    setEndIndex(Math.max(1, totalPoints - 1));
-    setActiveHandle('end');
-    setActiveTab(hasStream && initialTab === 'trim' ? 'trim' : 'details');
     setShowCustomInput(false);
     setCustomTypeInputValue('');
 
@@ -817,7 +813,15 @@ function useActivityEditForm(
     return () => {
       mounted = false;
     };
-  }, [visible, activity, totalPoints, hasStream, initialTab]);
+  }, [visible, activity]);
+
+  useEffect(() => {
+    if (!visible) return;
+    setStartIndex(0);
+    setEndIndex(Math.max(1, totalPoints - 1));
+    setActiveHandle('end');
+    setActiveTab(hasStream && initialTab === 'trim' ? 'trim' : 'details');
+  }, [visible, activity.id, totalPoints, hasStream, initialTab]);
 
   return {
     activeTab,
@@ -881,11 +885,17 @@ function computePatchedMeta(options: Readonly<ComputePatchedMetaOptions>): Activ
   }
   let distMeters: number | undefined;
   if (!hasStream && !isNoGps && distanceKm.trim() !== '') {
-    distMeters = Number(distanceKm) * 1000;
+    const parsedKm = Number(distanceKm.trim().replace(',', '.'));
+    if (Number.isFinite(parsedKm) && parsedKm >= 0) {
+      distMeters = parsedKm * 1000;
+    }
   }
   let elevGain: number | undefined;
   if (!isSwim && elevationGainM.trim() !== '') {
-    elevGain = Number(elevationGainM);
+    const parsedElev = Number(elevationGainM.trim().replace(',', '.'));
+    if (Number.isFinite(parsedElev) && parsedElev >= 0) {
+      elevGain = parsedElev;
+    }
   }
   return applyActivityMetadataPatch(activity, {
     name,

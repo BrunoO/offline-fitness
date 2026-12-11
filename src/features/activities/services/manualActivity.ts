@@ -197,7 +197,12 @@ function computeManualActivityCore(input: ManualActivityInput): ManualActivityCo
 
   // Device-local construction: the entered wall time IS athlete-local time.
   const wallClock = new Date(year, month - 1, day, hour, minute, 0, 0);
-  if (Number.isNaN(wallClock.getTime())) {
+  if (
+    Number.isNaN(wallClock.getTime()) ||
+    wallClock.getFullYear() !== year ||
+    wallClock.getMonth() !== month - 1 ||
+    wallClock.getDate() !== day
+  ) {
     throw new TypeError(`Invalid date/time "${input.localDate} ${input.localTime}".`);
   }
   const startUtcMs = wallClock.getTime();
@@ -239,7 +244,7 @@ export function buildManualActivity(input: ManualActivityInput): Activity {
   const c = computeManualActivityCore(input);
 
   return {
-    id: `manual-${c.startUtcMs}-${(manualIdCounter++).toString(36)}`,
+    id: `manual-${c.startUtcMs}-${Date.now().toString(36)}-${(manualIdCounter++).toString(36)}`,
     name: c.name,
     // Same mislabeled-Z convention as imported records (see activityDates.ts).
     start_date_local: `${input.localDate}T${c.localTime}Z`,
@@ -321,7 +326,7 @@ export function buildTimerActivity(input: TimerActivityInput): Activity {
   const utcOffsetSeconds = -Math.round(wallClock.getTimezoneOffset() * 60);
 
   return {
-    id: `timer-${input.startUtcMs}-${(timerIdCounter++).toString(36)}`,
+    id: `timer-${input.startUtcMs}-${Date.now().toString(36)}-${(timerIdCounter++).toString(36)}`,
     name,
     start_date_local: `${localDate}T${localTime}Z`,
     local_date: localDate,

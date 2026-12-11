@@ -143,14 +143,19 @@ export function applyActivityMetadataPatch(
   }
 
   let nextDistance = activity.distance;
-  if (patch.distanceMeters !== undefined) {
-    nextDistance = isNoGps ? 0 : Math.max(0, Math.round(patch.distanceMeters));
+  if (isNoGps) {
+    nextDistance = 0;
+  } else if (patch.distanceMeters !== undefined && Number.isFinite(patch.distanceMeters)) {
+    nextDistance = Math.max(0, Math.round(patch.distanceMeters));
   }
 
   let nextElevation = activity.total_elevation_gain;
   if (isSwim) {
     nextElevation = 0;
-  } else if (patch.totalElevationGainM !== undefined) {
+  } else if (
+    patch.totalElevationGainM !== undefined &&
+    Number.isFinite(patch.totalElevationGainM)
+  ) {
     nextElevation = Math.max(0, Math.round(patch.totalElevationGainM));
   }
 
@@ -381,11 +386,17 @@ function sliceAltitudeData(
   }
   if (rawAltitude && rawAltitude.length >= totalPoints) {
     const sliced = rawAltitude.slice(validStart, validEnd + 1);
+    let elevHigh = sliced[0] ?? 0;
+    let elevLow = sliced[0] ?? 0;
+    for (let i = 1; i < sliced.length; i++) {
+      if (sliced[i] > elevHigh) elevHigh = sliced[i];
+      if (sliced[i] < elevLow) elevLow = sliced[i];
+    }
     return {
       slicedAltitude: sliced,
       elevGain: computeElevationHysteresisGain(sliced),
-      elevHigh: Math.max(...sliced),
-      elevLow: Math.min(...sliced)
+      elevHigh,
+      elevLow
     };
   }
   return {
@@ -405,12 +416,21 @@ function sliceHeartrateData(
 ) {
   if (rawHr && rawHr.length >= totalPoints) {
     const sliced = rawHr.slice(validStart, validEnd + 1);
-    const validSamples = sliced.filter((h): h is number => h !== null && h !== undefined && h > 0);
-    if (validSamples.length > 0) {
+    let count = 0;
+    let sum = 0;
+    let maxHr = -Infinity;
+    for (const h of sliced) {
+      if (h !== null && h !== undefined && h > 0) {
+        count += 1;
+        sum += h;
+        if (h > maxHr) maxHr = h;
+      }
+    }
+    if (count > 0) {
       return {
         slicedHr: sliced,
-        avgHr: Math.round(validSamples.reduce((sum, h) => sum + h, 0) / validSamples.length),
-        maxHr: Math.max(...validSamples)
+        avgHr: Math.round(sum / count),
+        maxHr
       };
     }
     return { slicedHr: sliced, avgHr: undefined, maxHr: undefined };

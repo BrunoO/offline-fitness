@@ -289,6 +289,7 @@ class TrackingService : Service() {
             updateNotification()
             throw error
         }
+        lastFixTimeMs = System.currentTimeMillis()
         gpsCheckHandler.removeCallbacks(gpsCheckRunnable)
         gpsCheckHandler.postDelayed(gpsCheckRunnable, GPS_CHECK_INTERVAL_MS)
         storage.writeMeta(meta)

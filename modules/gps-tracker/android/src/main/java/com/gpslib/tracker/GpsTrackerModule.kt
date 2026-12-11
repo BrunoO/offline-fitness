@@ -346,7 +346,14 @@ class GpsTrackerModule : Module() {
 
         try {
             ContextCompat.startForegroundService(context, intent)
-            context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            val bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            if (!bound) {
+                promise.reject(
+                    "E_SERVICE_UNAVAILABLE",
+                    "Could not bind to the recording service.",
+                    null
+                )
+            }
         } catch (error: Throwable) {
             promise.reject(error.toCodedException())
         }

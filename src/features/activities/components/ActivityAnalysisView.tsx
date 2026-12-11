@@ -1708,11 +1708,18 @@ function computeHeartRateSummary(
   heartRateData?: (number | null)[]
 ): { avg: number; max: number } | null {
   if (!heartRateData) return null;
-  const values = heartRateData.filter((v): v is number => v !== null);
-  if (values.length === 0) return null;
-  const avg = Math.round(values.reduce((sum, v) => sum + v, 0) / values.length);
-  const max = Math.max(...values);
-  return { avg, max };
+  let count = 0;
+  let sum = 0;
+  let max = -Infinity;
+  for (const v of heartRateData) {
+    if (v !== null) {
+      count += 1;
+      sum += v;
+      if (v > max) max = v;
+    }
+  }
+  if (count === 0) return null;
+  return { avg: Math.round(sum / count), max };
 }
 
 function useSimilarTrackMatches(

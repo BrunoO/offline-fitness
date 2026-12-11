@@ -191,6 +191,7 @@ const YTDStatsComponent: React.FC = () => {
         {/* Quarter Background Areas */}
         {(() => {
           const maxY = Math.max(
+            0,
             ...currentYear.data.map(point => point[selectedMetric]),
             ...previousYear.data.map(point => point[selectedMetric])
           );
@@ -198,7 +199,7 @@ const YTDStatsComponent: React.FC = () => {
           // Get the maximum day to show based on toggle state
           const maxDayToShow = showFullPreviousYear
             ? 365
-            : Math.max(...currentYear.data.map(point => point.dayOfYear));
+            : Math.max(1, ...currentYear.data.map(point => point.dayOfYear));
 
           // Create quarters that connect properly
           const quarterColors = theme.chartTints; // Q1-Q4 colors

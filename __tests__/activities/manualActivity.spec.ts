@@ -102,6 +102,17 @@ describe('buildManualActivity', () => {
     expect(a.id).not.toBe(b.id);
   });
 
+  it('rejects impossible calendar dates such as 2026-02-31', () => {
+    expect(() =>
+      buildManualActivity({
+        type: 'Yoga',
+        localDate: '2026-02-31',
+        localTime: '07:00',
+        durationMin: 30
+      })
+    ).toThrow(TypeError);
+  });
+
   it('records the device zone label (or an explicit override)', () => {
     const activity = buildManualActivity({
       type: 'Yoga',

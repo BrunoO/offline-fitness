@@ -233,7 +233,9 @@ export default function MapsScreen({ navigation }: Readonly<MapsScreenProps>): J
       const allActivityCoordinates = activitiesWithDistance
         .filter(
           activity =>
-            !Number.isNaN(activity.start_latlng[0]) && !Number.isNaN(activity.start_latlng[1])
+            activity.start_latlng.length >= 2 &&
+            Number.isFinite(activity.start_latlng[0]) &&
+            Number.isFinite(activity.start_latlng[1])
         )
         .map(activity => ({
           latitude: activity.start_latlng[0],
@@ -345,7 +347,9 @@ export default function MapsScreen({ navigation }: Readonly<MapsScreenProps>): J
       const coordinates = currentlyFilteredActivities
         .filter(
           activity =>
-            !Number.isNaN(activity.start_latlng[0]) && !Number.isNaN(activity.start_latlng[1])
+            activity.start_latlng.length >= 2 &&
+            Number.isFinite(activity.start_latlng[0]) &&
+            Number.isFinite(activity.start_latlng[1])
         )
         .map(activity => ({
           latitude: activity.start_latlng[0],
@@ -404,21 +408,21 @@ export default function MapsScreen({ navigation }: Readonly<MapsScreenProps>): J
         //onPress={toggleMapType}
         mapPadding={mapPadding}
       >
-        {currentlyFilteredActivities.map(
-          activity =>
-            !Number.isNaN(activity.start_latlng[0]) &&
-            !Number.isNaN(activity.start_latlng[1]) && (
-              <Marker
-                key={activity.id}
-                coordinate={{
-                  latitude: activity.start_latlng[0],
-                  longitude: activity.start_latlng[1]
-                }}
-                title={'Start'}
-                description={'Start of ' + activityToString(activity)}
-                pinColor="green"
-              />
-            )
+        {currentlyFilteredActivities.map(activity =>
+          activity.start_latlng.length >= 2 &&
+          Number.isFinite(activity.start_latlng[0]) &&
+          Number.isFinite(activity.start_latlng[1]) ? (
+            <Marker
+              key={activity.id}
+              coordinate={{
+                latitude: activity.start_latlng[0],
+                longitude: activity.start_latlng[1]
+              }}
+              title={'Start'}
+              description={'Start of ' + activityToString(activity)}
+              pinColor="green"
+            />
+          ) : null
         )}
 
         {!isLoading && showHeatmap && heatmapData.length > 0 ? (
@@ -561,7 +565,9 @@ export default function MapsScreen({ navigation }: Readonly<MapsScreenProps>): J
           minimumDate={minDate}
           maximumDate={maxDate}
           onValueChange={(_event, date) => {
-            setStartDate(date);
+            if (date) {
+              setStartDate(date);
+            }
             setShowStartDatePicker(false);
           }}
           onDismiss={() => setShowStartDatePicker(false)}
@@ -575,7 +581,9 @@ export default function MapsScreen({ navigation }: Readonly<MapsScreenProps>): J
           minimumDate={minDate}
           maximumDate={maxDate}
           onValueChange={(_event, date) => {
-            setEndDate(date);
+            if (date) {
+              setEndDate(date);
+            }
             setShowEndDatePicker(false);
           }}
           onDismiss={() => setShowEndDatePicker(false)}

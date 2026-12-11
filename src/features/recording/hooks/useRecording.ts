@@ -412,6 +412,7 @@ export function useRecording(): UseRecordingResult {
   );
   const isAppActiveRef = useRef<boolean>(isAppActive);
   const pendingLiveStatsRef = useRef<LiveStats | null>(null);
+  const isStoppingRef = useRef<boolean>(false);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', nextAppState => {
@@ -437,10 +438,11 @@ export function useRecording(): UseRecordingResult {
     }
     const startedAtUtcMs = state.startedAtUtcMs;
     const tickIntervalMs = isLowResourceMode ? LOW_RESOURCE_UI_THROTTLE_MS : TIMER_TICK_MS;
+    const stepSec = Math.max(1, Math.round(tickIntervalMs / 1000));
     const freshnessMs = isLowResourceMode ? LOW_RESOURCE_UI_THROTTLE_MS - 50 : FIX_FRESHNESS_MS;
     const intervalId = setInterval(() => {
       if (Date.now() - lastFixWallMsRef.current >= freshnessMs) {
-        setLiveStats(prev => tickLiveStats(prev, startedAtUtcMs));
+        setLiveStats(prev => tickLiveStats(prev, startedAtUtcMs, stepSec));
       }
     }, tickIntervalMs);
     return () => {
@@ -486,7 +488,8 @@ export function useRecording(): UseRecordingResult {
       if (
         nextState.phase === 'stopped-unsaved' &&
         nextState.sessionId !== undefined &&
-        summaryRef.current === null
+        summaryRef.current === null &&
+        !isStoppingRef.current
       ) {
         heartRateService.detachRecording();
         try {
@@ -709,6 +712,8 @@ export function useRecording(): UseRecordingResult {
 
   const stop = useCallback(async () => {
     setError(null);
+    isStoppingRef.current = true;
+    pendingLiveStatsRef.current = null;
     try {
       const nextSummary = await GpsTracker.stopRecording();
       heartRateService.detachRecording();
@@ -727,6 +732,7 @@ export function useRecording(): UseRecordingResult {
       simpleLogger.error('Could not stop recording', cause);
       setError(describeError(cause, 'Could not stop the recording service.'));
     }
+    isStoppingRef.current = false;
   }, []);
 
   const save = useCallback(
@@ -748,6 +754,7 @@ export function useRecording(): UseRecordingResult {
           addActivity,
           distanceOverrideMeters
         );
+        pendingLiveStatsRef.current = null;
         setSummary(null);
         setSplits([]);
         setHeartRateSummary(null);
@@ -776,6 +783,7 @@ export function useRecording(): UseRecordingResult {
     try {
       heartRateService.detachRecording();
       await GpsTracker.discardSession(sessionId);
+      pendingLiveStatsRef.current = null;
       splitDetectorRef.current = null;
       setSummary(null);
       setSplits([]);

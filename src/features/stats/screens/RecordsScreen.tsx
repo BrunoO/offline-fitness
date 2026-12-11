@@ -5,6 +5,7 @@ import { STACK_ROUTES } from '@/constants';
 
 import { computeDayStreaks, computeWeekStreaks } from '@/shared/services/streaks';
 import { isNoGpsActivity } from '@/shared/utils/activityCategories';
+import { activityIsoWeekKey } from '@/shared/utils/isoWeek';
 import {
   ActivityExtremes,
   computeActivityExtremes,
@@ -14,7 +15,6 @@ import {
   formatBenchmarkTime,
   isRunningActivityType
 } from '../services/recordsStats';
-import { weeklyData } from '../services/stats';
 import { useSettings } from '../StatsTabSettingsContext';
 import { useNavigation } from '@react-navigation/native';
 import React, { JSX, useMemo, useState } from 'react';
@@ -39,7 +39,7 @@ export function RecordsScreen(): JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const navigation = useNavigation<RootStackNavigationProp>();
   const { globalActivities } = useActivitiesContext();
-  const { numberRecentWeeks, useElapsedTime } = useSettings();
+  const { useElapsedTime } = useSettings();
 
   const sportOptions = useMemo(
     () => computeRecordSportOptions(globalActivities),
@@ -68,15 +68,11 @@ export function RecordsScreen(): JSX.Element {
   const records = useMemo<RecordItem[]>(() => {
     if (filteredActivities.length === 0) return [];
     const extremes = computeActivityExtremes(filteredActivities, useElapsedTime);
-    const longestWeekKm = computeLongestWeekKm(
-      filteredActivities,
-      numberRecentWeeks,
-      useElapsedTime
-    );
+    const longestWeekKm = computeLongestWeekKm(filteredActivities);
     const dayStreak = computeDayStreaks(filteredActivities);
     const weekStreak = computeWeekStreaks(filteredActivities);
     return buildRecordItems(extremes, longestWeekKm, dayStreak.best, weekStreak.best, activeSport);
-  }, [filteredActivities, numberRecentWeeks, useElapsedTime, activeSport]);
+  }, [filteredActivities, useElapsedTime, activeSport]);
 
   const runningBenchmarks = useMemo<DistanceBenchmarkResult[]>(() => {
     const showBenchmarks = activeSport === 'All' || isRunningActivityType(activeSport);
@@ -242,24 +238,17 @@ function RunningBenchmarksSection({
   );
 }
 
-function computeLongestWeekKm(
-  activities: readonly Activity[],
-  numberRecentWeeks: number,
-  useElapsedTime: boolean
-): number {
-  const activityTypes = Array.from(new Set(activities.map(a => a.type))).sort((a, b) =>
-    a.localeCompare(b)
-  );
-  const weeks = weeklyData(
-    activityTypes,
-    activities as Activity[],
-    numberRecentWeeks,
-    useElapsedTime
-  );
+function computeLongestWeekKm(activities: readonly Activity[]): number {
+  const weekTotals = new Map<string, number>();
   let longestWeekKm = 0;
-  for (const week of weeks) {
-    const dist = (week.extraValues.get('dist') ?? 0) / 1000;
-    if (dist > longestWeekKm) longestWeekKm = dist;
+  for (const activity of activities) {
+    if (!Number.isFinite(activity.distance) || activity.distance <= 0) continue;
+    const key = activityIsoWeekKey(activity);
+    const nextKm = (weekTotals.get(key) ?? 0) + activity.distance / 1000;
+    weekTotals.set(key, nextKm);
+    if (nextKm > longestWeekKm) {
+      longestWeekKm = nextKm;
+    }
   }
   return longestWeekKm;
 }

@@ -385,7 +385,12 @@ function EditActivityModal({
 
     let distanceMeters: number | undefined;
     if (!hasGps && !isNoGps && editingDistanceKm.trim() !== '') {
-      distanceMeters = Number(editingDistanceKm) * 1000;
+      const parsedKm = Number(editingDistanceKm.trim().replace(',', '.'));
+      if (!Number.isFinite(parsedKm) || parsedKm < 0) {
+        setEditError('Distance must be a non-negative number.');
+        return;
+      }
+      distanceMeters = parsedKm * 1000;
     }
 
     const patched = applyActivityMetadataPatch(activity, {

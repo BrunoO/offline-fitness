@@ -433,6 +433,9 @@ async function pushBackup(config: WebDavConfig, onProgress?: (p: SyncProgress) =
       }
       pushedActivityMd5[name] = contentMd5;
     } catch (error) {
+      if (remoteState.activityMd5?.[name]) {
+        pushedActivityMd5[name] = remoteState.activityMd5[name];
+      }
       summary.errors.push(`activity ${activity.id}: ${describeError(error)}`);
     }
     activityDone += 1;
@@ -460,6 +463,9 @@ async function pushBackup(config: WebDavConfig, onProgress?: (p: SyncProgress) =
       }
       pushedStreamMd5[file.name] = contentMd5;
     } catch (error) {
+      if (remoteState.streamMd5?.[file.name]) {
+        pushedStreamMd5[file.name] = remoteState.streamMd5[file.name];
+      }
       summary.errors.push(`stream ${file.name}: ${describeError(error)}`);
     }
     streamDone += 1;

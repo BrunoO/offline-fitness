@@ -106,128 +106,133 @@ export function ProfileHubSheet({
   }, [backupHealth.status, theme]);
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-      accessibilityViewIsModal
-    >
-      <View style={styles.modalOverlay}>
-        <Pressable
-          style={styles.backdropPressable}
-          onPress={onClose}
-          accessibilityLabel="Close hub"
-        />
-        <View style={[styles.sheetContainer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.headerTitleCluster}>
-              <View style={styles.avatarIconCircle}>
-                <Ionicons name="person" size={20} color={theme.onPrimary} />
+    <>
+      <Modal
+        visible={visible}
+        transparent
+        animationType="slide"
+        onRequestClose={onClose}
+        accessibilityViewIsModal
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable
+            style={styles.backdropPressable}
+            onPress={onClose}
+            accessibilityLabel="Close hub"
+          />
+          <View style={[styles.sheetContainer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            {/* Header */}
+            <View style={styles.header}>
+              <View style={styles.headerTitleCluster}>
+                <View style={styles.avatarIconCircle}>
+                  <Ionicons name="person" size={20} color={theme.onPrimary} />
+                </View>
+                <View>
+                  <Text style={styles.headerTitle}>Account &amp; Tools</Text>
+                  <Text style={styles.headerSubtitle}>Offline Fitness Hub</Text>
+                </View>
               </View>
-              <View>
-                <Text style={styles.headerTitle}>Account &amp; Tools</Text>
-                <Text style={styles.headerSubtitle}>Offline Fitness Hub</Text>
-              </View>
+              <TouchableOpacity
+                onPress={onClose}
+                style={styles.closeButton}
+                accessibilityLabel="Close"
+                accessibilityRole="button"
+              >
+                <Ionicons name="close" size={22} color={theme.textMuted} />
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={styles.closeButton}
-              accessibilityLabel="Close"
-              accessibilityRole="button"
-            >
-              <Ionicons name="close" size={22} color={theme.textMuted} />
-            </TouchableOpacity>
-          </View>
 
-          <ScrollView style={styles.contentScrollView} contentContainerStyle={styles.scrollContent}>
-            {/* User Profile Card */}
-            <TouchableOpacity
-              style={styles.card}
-              onPress={handleProfilePress}
-              accessibilityRole="button"
-              accessibilityLabel="Open Athlete Profile"
+            <ScrollView
+              style={styles.contentScrollView}
+              contentContainerStyle={styles.scrollContent}
             >
-              <View style={styles.cardHeaderRow}>
-                <View style={styles.cardIconBox}>
-                  <Ionicons name="body-outline" size={20} color={theme.primary} />
-                </View>
-                <View style={styles.cardTextCluster}>
-                  <Text style={styles.cardTitle}>Athlete Profile</Text>
-                  <Text style={styles.cardDetail}>
-                    {latestWeight !== null ? `${latestWeight} kg` : 'No weight logged'}
-                    {profile?.age ? ` • Age ${profile.age}` : ''}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-              </View>
-            </TouchableOpacity>
-
-            {/* Cloud Backup & Settings Card */}
-            <TouchableOpacity
-              style={styles.card}
-              onPress={handleSettingsPress}
-              accessibilityRole="button"
-              accessibilityLabel="Open Backup and Global Settings"
-            >
-              <View style={styles.cardHeaderRow}>
-                <View style={styles.cardIconBox}>
-                  <Ionicons name="cloud-done-outline" size={20} color={theme.primary} />
-                </View>
-                <View style={styles.cardTextCluster}>
-                  <View style={styles.inlineHealthRow}>
-                    <Text style={styles.cardTitle}>Cloud Backup &amp; Settings</Text>
-                    <View style={[styles.statusDot, { backgroundColor: backupDotColor }]} />
+              {/* User Profile Card */}
+              <TouchableOpacity
+                style={styles.card}
+                onPress={handleProfilePress}
+                accessibilityRole="button"
+                accessibilityLabel="Open Athlete Profile"
+              >
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.cardIconBox}>
+                    <Ionicons name="body-outline" size={20} color={theme.primary} />
                   </View>
-                  <Text style={styles.cardDetail}>{backupHealth.label}</Text>
+                  <View style={styles.cardTextCluster}>
+                    <Text style={styles.cardTitle}>Athlete Profile</Text>
+                    <Text style={styles.cardDetail}>
+                      {latestWeight !== null ? `${latestWeight} kg` : 'No weight logged'}
+                      {profile?.age ? ` • Age ${profile.age}` : ''}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-              </View>
-            </TouchableOpacity>
+              </TouchableOpacity>
 
-            {/* Data Export Button */}
-            <TouchableOpacity
-              style={styles.card}
-              onPress={handleExport}
-              accessibilityRole="button"
-              accessibilityLabel="Export all activities as ZIP"
-            >
-              <View style={styles.cardHeaderRow}>
-                <View style={styles.cardIconBox}>
-                  <Ionicons name="download-outline" size={20} color={theme.primary} />
+              {/* Cloud Backup & Settings Card */}
+              <TouchableOpacity
+                style={styles.card}
+                onPress={handleSettingsPress}
+                accessibilityRole="button"
+                accessibilityLabel="Open Backup and Global Settings"
+              >
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.cardIconBox}>
+                    <Ionicons name="cloud-done-outline" size={20} color={theme.primary} />
+                  </View>
+                  <View style={styles.cardTextCluster}>
+                    <View style={styles.inlineHealthRow}>
+                      <Text style={styles.cardTitle}>Cloud Backup &amp; Settings</Text>
+                      <View style={[styles.statusDot, { backgroundColor: backupDotColor }]} />
+                    </View>
+                    <Text style={styles.cardDetail}>{backupHealth.label}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                 </View>
-                <View style={styles.cardTextCluster}>
-                  <Text style={styles.cardTitle}>Export Data (ZIP)</Text>
-                  <Text style={styles.cardDetail}>Full local archive with stream files</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-              </View>
-            </TouchableOpacity>
+              </TouchableOpacity>
 
-            {/* Diagnostics & Logs Button */}
-            <TouchableOpacity
-              style={styles.card}
-              onPress={handleLogsPress}
-              accessibilityRole="button"
-              accessibilityLabel="Open Application Diagnostics Logs"
-            >
-              <View style={styles.cardHeaderRow}>
-                <View style={styles.cardIconBox}>
-                  <Ionicons name="newspaper-outline" size={20} color={theme.primary} />
+              {/* Data Export Button */}
+              <TouchableOpacity
+                style={styles.card}
+                onPress={handleExport}
+                accessibilityRole="button"
+                accessibilityLabel="Export all activities as ZIP"
+              >
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.cardIconBox}>
+                    <Ionicons name="download-outline" size={20} color={theme.primary} />
+                  </View>
+                  <View style={styles.cardTextCluster}>
+                    <Text style={styles.cardTitle}>Export Data (ZIP)</Text>
+                    <Text style={styles.cardDetail}>Full local archive with stream files</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                 </View>
-                <View style={styles.cardTextCluster}>
-                  <Text style={styles.cardTitle}>Diagnostic Logs</Text>
-                  <Text style={styles.cardDetail}>
-                    v{nativeApplicationVersion ?? '1.0.0'} ({nativeBuildVersion ?? '1'})
-                  </Text>
+              </TouchableOpacity>
+
+              {/* Diagnostics & Logs Button */}
+              <TouchableOpacity
+                style={styles.card}
+                onPress={handleLogsPress}
+                accessibilityRole="button"
+                accessibilityLabel="Open Application Diagnostics Logs"
+              >
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.cardIconBox}>
+                    <Ionicons name="newspaper-outline" size={20} color={theme.primary} />
+                  </View>
+                  <View style={styles.cardTextCluster}>
+                    <Text style={styles.cardTitle}>Diagnostic Logs</Text>
+                    <Text style={styles.cardDetail}>
+                      v{nativeApplicationVersion ?? '1.0.0'} ({nativeBuildVersion ?? '1'})
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-              </View>
-            </TouchableOpacity>
-          </ScrollView>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
         </View>
-      </View>
+      </Modal>
 
       <ProgressOverlay
         visible={exportVisible}
@@ -235,7 +240,7 @@ export function ProfileHubSheet({
         progress={exportProgress}
         onCancel={() => setExportVisible(false)}
       />
-    </Modal>
+    </>
   );
 }
 

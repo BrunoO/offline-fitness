@@ -21,6 +21,9 @@ describe('tickLiveStats', () => {
     expect(next.elapsedSec).toBe(6);
     expect(next).not.toBe(prev);
     expect(next.distanceMeters).toBe(10);
+
+    const lowPowerNext = tickLiveStats(prev, 1000, 3);
+    expect(lowPowerNext.elapsedSec).toBe(8);
   });
 
   it('derives elapsedSec from the wall clock when no previous sample exists', () => {

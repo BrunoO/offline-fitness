@@ -542,13 +542,15 @@ class GoogleMap3DContainer(
         smoothedHeadingDegrees = normalizeBearing(it)
         hasSmoothedHeading = true
       }
-    currentCamera.center?.let { center ->
-      val routeAnchor = sampleTrackAtDistance(currentDistanceMeters).point
-      customCameraPanOffset = FlyoverMath.computeCameraPanOffset(
-        routeAnchor = routeAnchor,
-        cameraLatitude = center.latitude,
-        cameraLongitude = center.longitude
-      )
+    if (currentTrack.isNotEmpty()) {
+      currentCamera.center?.let { center ->
+        val routeAnchor = sampleTrackAtDistance(currentDistanceMeters).point
+        customCameraPanOffset = FlyoverMath.computeCameraPanOffset(
+          routeAnchor = routeAnchor,
+          cameraLatitude = center.latitude,
+          cameraLongitude = center.longitude
+        )
+      }
     }
     renderedTilt = cameraTilt
     renderedRange = cameraRange
