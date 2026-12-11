@@ -112,12 +112,26 @@ export function resolveSport3DProfile(
   };
 }
 
+const DRONE_RELIEF_TILT_START = 0.015;
+const DRONE_RELIEF_TILT_SPAN = 0.065;
+const DRONE_RELIEF_MAX_TILT_REDUCTION_DEGREES = 13;
+
 /**
- * Combines the sport profile with the user's chosen 3D camera preset.
+ * Computes normalized terrain relief (elevation gain / track distance).
+ * Returns 0 for missing or non-positive inputs.
  */
+export function computeReliefScore(
+  trackDistanceMeters: number,
+  elevationGainMeters: number
+): number {
+  const dist = Number.isFinite(trackDistanceMeters) ? Math.max(0, trackDistanceMeters) : 0;
+  const gain = Number.isFinite(elevationGainMeters) ? Math.max(0, elevationGainMeters) : 0;
+  return dist > 0 ? gain / dist : 0;
+}
+
 /**
  * Heuristic: pick the 3D camera preset that best frames the terrain/relief
- * of this activity. Falls back to 'helicopter' for unknown/missing data.
+ * of this activity. Falls back to 'chase' for flat/missing data.
  */
 export function resolveOptimalCameraPreset(
   activityType: string | undefined,
@@ -125,8 +139,7 @@ export function resolveOptimalCameraPreset(
   elevationGainMeters: number
 ): Flyover3DCameraPreset {
   const dist = Number.isFinite(trackDistanceMeters) ? Math.max(0, trackDistanceMeters) : 0;
-  const gain = Number.isFinite(elevationGainMeters) ? Math.max(0, elevationGainMeters) : 0;
-  const reliefScore = dist > 0 ? gain / dist : 0;
+  const reliefScore = computeReliefScore(trackDistanceMeters, elevationGainMeters);
 
   // Very long outings benefit from a wider, more oblique frame to keep
   // the whole route and its terrain context visible.
@@ -139,14 +152,31 @@ export function resolveOptimalCameraPreset(
   return 'chase';
 }
 
+/**
+ * Combines the sport profile with the user's chosen 3D camera preset.
+ * For Drone mode, scales the baseline tilt steeper on high-relief tracks
+ * (65° on flat terrain down to 52° on steep alpine tracks) to keep sightlines
+ * above surrounding ridges while preserving the drone aesthetic.
+ */
 export function resolve3DCameraParams(
   profile: Sport3DProfile,
-  preset: Flyover3DCameraPreset
+  preset: Flyover3DCameraPreset,
+  reliefScore = 0
 ): { tilt: number; range: number; label: string } {
   const spec = FLYOVER_3D_PRESETS[preset];
   const scaledRange = Math.round(profile.baseRangeMeters * spec.rangeScale);
+  let tilt = spec.tiltDegrees;
+
+  if (preset === 'drone' && Number.isFinite(reliefScore) && reliefScore > DRONE_RELIEF_TILT_START) {
+    const reliefFactor = Math.min(
+      1,
+      (reliefScore - DRONE_RELIEF_TILT_START) / DRONE_RELIEF_TILT_SPAN
+    );
+    tilt = Math.round(spec.tiltDegrees - DRONE_RELIEF_MAX_TILT_REDUCTION_DEGREES * reliefFactor);
+  }
+
   return {
-    tilt: spec.tiltDegrees,
+    tilt,
     range: Math.max(MIN_RANGE_METERS, Math.min(MAX_RANGE_METERS, scaledRange)),
     label: spec.label
   };

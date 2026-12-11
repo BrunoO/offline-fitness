@@ -1153,21 +1153,43 @@ class GoogleMap3DContainer(
     currentDistanceMeters = min(currentDistanceMeters + stepMeters, totalTrackDistance)
 
     val sampled = sampleTrackAtDistance(currentDistanceMeters)
+    val curvatureFactor = if (isCustomCameraMode) 0.0 else computeCurvatureFactor(currentDistanceMeters, sampled.point)
+    val reactiveTargets = computeTerrainReactiveCameraTargets(currentDistanceMeters, curvatureFactor)
     val targetHeading = computeTargetHeading(currentDistanceMeters, sampled.point)
     if (!hasSmoothedHeading) {
       smoothedHeadingDegrees = targetHeading
       hasSmoothedHeading = true
     } else if (dtSeconds > 0.0) {
-      val headingAlpha = 1.0 - exp(-dtSeconds / HEADING_SMOOTHING_TAU_SEC)
+      val headingAlpha = 1.0 - exp(-dtSeconds / reactiveTargets.headingTauSeconds)
       val delta = shortestSignedAngularDelta(smoothedHeadingDegrees, targetHeading)
       smoothedHeadingDegrees = normalizeBearing(smoothedHeadingDegrees + delta * headingAlpha)
     }
 
     if (dtSeconds > 0.0) {
-      val (targetTilt, targetRange) = computeTerrainReactiveCameraTargets(currentDistanceMeters)
-      val paramAlpha = 1.0 - exp(-dtSeconds / CAMERA_PARAM_SMOOTHING_TAU_SEC)
-      renderedTilt += (targetTilt - renderedTilt) * paramAlpha
-      renderedRange += (targetRange - renderedRange) * paramAlpha
+      val targetTilt = if (!isCustomCameraMode && hasTrackAltitude) {
+        FlyoverMath.computeSightlineClearanceTilt(
+          track = currentTrack,
+          trackDistances = trackDistances,
+          currentSegmentIndex = sampled.segmentIndex,
+          currentDistanceMeters = currentDistanceMeters,
+          targetPoint = sampled.point,
+          targetAltitudeMeters = renderedCenterAltitude + CAMERA_ABSOLUTE_OFFSET_METERS,
+          headingDegrees = smoothedHeadingDegrees,
+          proposedTiltDegrees = reactiveTargets.tiltDegrees,
+          rangeMeters = reactiveTargets.rangeMeters
+        )
+      } else {
+        reactiveTargets.tiltDegrees
+      }
+      val tiltTau = if (targetTilt < renderedTilt) {
+        CAMERA_TILT_RISE_SMOOTHING_TAU_SEC
+      } else {
+        CAMERA_PARAM_SMOOTHING_TAU_SEC
+      }
+      val tiltAlpha = 1.0 - exp(-dtSeconds / tiltTau)
+      val rangeAlpha = 1.0 - exp(-dtSeconds / CAMERA_PARAM_SMOOTHING_TAU_SEC)
+      renderedTilt += (targetTilt - renderedTilt) * tiltAlpha
+      renderedRange += (reactiveTargets.rangeMeters - renderedRange) * rangeAlpha
       val altitudeAlpha = 1.0 - exp(-dtSeconds / CAMERA_ALTITUDE_SMOOTHING_TAU_SEC)
       renderedCenterAltitude += (sampled.point.altitude - renderedCenterAltitude) * altitudeAlpha
     }
@@ -1284,23 +1306,35 @@ class GoogleMap3DContainer(
     return ((altAhead - altBehind) / span).coerceIn(-0.25, 0.25)
   }
 
-  private fun computeTerrainReactiveCameraTargets(distanceMeters: Double): Pair<Double, Double> {
-    val grade = computeLocalGrade(distanceMeters)
-    return when {
-      grade > CLIMB_GRADE_START -> {
-        val factor = ((grade - CLIMB_GRADE_START) / CLIMB_GRADE_SPAN).coerceIn(0.0, 1.0)
-        val tilt = (cameraTilt - CLIMB_TILT_OFFSET_DEGREES * factor).coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES)
-        val range = (cameraRange * (1.0 + CLIMB_RANGE_BOOST_FRACTION * factor)).coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
-        tilt to range
-      }
-      grade < -DESCENT_GRADE_START -> {
-        val factor = ((-grade - DESCENT_GRADE_START) / DESCENT_GRADE_SPAN).coerceIn(0.0, 1.0)
-        val tilt = (cameraTilt + DESCENT_TILT_OFFSET_DEGREES * factor).coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES)
-        val range = (cameraRange * (1.0 - DESCENT_RANGE_TUCK_FRACTION * factor)).coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
-        tilt to range
-      }
-      else -> cameraTilt to cameraRange
+  private fun computeCurvatureFactor(distanceMeters: Double, currentPoint: TrackPoint): Double {
+    if (currentTrack.size < 3 || totalTrackDistance < 50.0) return 0.0
+    val behindPoint = sampleTrackAtDistance(max(0.0, distanceMeters - CURVATURE_BEHIND_METERS)).point
+    val aheadPoint = sampleTrackAtDistance(min(totalTrackDistance, distanceMeters + CURVATURE_AHEAD_METERS)).point
+    return FlyoverMath.computeCurvatureFactor(behindPoint, currentPoint, aheadPoint)
+  }
+
+  private fun computeTerrainReactiveCameraTargets(
+    distanceMeters: Double,
+    curvatureFactor: Double
+  ): FlyoverMath.CameraReactiveTargets {
+    if (isCustomCameraMode) {
+      return FlyoverMath.CameraReactiveTargets(
+        tiltDegrees = cameraTilt,
+        rangeMeters = cameraRange,
+        headingTauSeconds = FlyoverMath.BASE_HEADING_SMOOTHING_TAU_SEC
+      )
     }
+    val grade = computeLocalGrade(distanceMeters)
+    return FlyoverMath.computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = cameraTilt,
+      baseRangeMeters = cameraRange,
+      grade = grade,
+      curvatureFactor = curvatureFactor,
+      minTiltDegrees = MIN_TILT_DEGREES,
+      maxTiltDegrees = MAX_TILT_DEGREES,
+      minRangeMeters = MIN_RANGE_METERS,
+      maxRangeMeters = MAX_RANGE_METERS
+    )
   }
 
   private fun cameraAltitudeMode(): Int =
@@ -1364,17 +1398,11 @@ class GoogleMap3DContainer(
     private const val CAMERA_GROUND_OFFSET_METERS = 20.0
 
     private const val MAX_FRAME_DT_SECONDS = 0.1
-    private const val HEADING_SMOOTHING_TAU_SEC = 1.2
     private const val CAMERA_PARAM_SMOOTHING_TAU_SEC = 0.6
+    private const val CAMERA_TILT_RISE_SMOOTHING_TAU_SEC = 0.35
     private const val GRADE_WINDOW_HALF_METERS = 80.0
-    private const val CLIMB_GRADE_START = 0.05
-    private const val CLIMB_GRADE_SPAN = 0.07
-    private const val CLIMB_RANGE_BOOST_FRACTION = 0.25
-    private const val CLIMB_TILT_OFFSET_DEGREES = 5.0
-    private const val DESCENT_GRADE_START = 0.04
-    private const val DESCENT_GRADE_SPAN = 0.06
-    private const val DESCENT_RANGE_TUCK_FRACTION = 0.16
-    private const val DESCENT_TILT_OFFSET_DEGREES = 4.0
+    private const val CURVATURE_BEHIND_METERS = 120.0
+    private const val CURVATURE_AHEAD_METERS = 220.0
     private const val LOOK_AHEAD_RANGE_FACTOR = 0.35
     private const val MIN_LOOK_AHEAD_METERS = 120.0
     private const val MAX_LOOK_AHEAD_METERS = 600.0

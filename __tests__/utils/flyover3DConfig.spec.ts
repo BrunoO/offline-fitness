@@ -1,4 +1,5 @@
 import {
+  computeReliefScore,
   NEXT_3D_CAMERA_PRESET,
   resolve3DCameraParams,
   resolveSport3DProfile,
@@ -48,6 +49,27 @@ describe('flyover3DConfig', () => {
     expect(NEXT_3D_CAMERA_PRESET.helicopter).toBe('chase');
     expect(NEXT_3D_CAMERA_PRESET.chase).toBe('custom');
     expect(NEXT_3D_CAMERA_PRESET.custom).toBe('drone');
+  });
+
+  it('adapts Drone baseline tilt steeper on mountainous tracks without altering Heli or Chase', () => {
+    const profile = resolveSport3DProfile('Hike', 10_000);
+
+    expect(computeReliefScore(10_000, 800)).toBeCloseTo(0.08, 6);
+    expect(computeReliefScore(0, 500)).toBe(0);
+    expect(computeReliefScore(NaN, 500)).toBe(0);
+
+    const flatDrone = resolve3DCameraParams(profile, 'drone', 0.005);
+    const hillyDrone = resolve3DCameraParams(profile, 'drone', 0.045);
+    const alpineDrone = resolve3DCameraParams(profile, 'drone', 0.1);
+
+    expect(flatDrone.tilt).toBe(65);
+    expect(hillyDrone.tilt).toBeLessThan(65);
+    expect(hillyDrone.tilt).toBeGreaterThan(52);
+    expect(alpineDrone.tilt).toBe(52);
+
+    // Helicopter and Chase keep their preset baselines regardless of reliefScore.
+    expect(resolve3DCameraParams(profile, 'helicopter', 0.1).tilt).toBe(35);
+    expect(resolve3DCameraParams(profile, 'chase', 0.1).tilt).toBe(72);
   });
 
   describe('resolveOptimalCameraPreset', () => {

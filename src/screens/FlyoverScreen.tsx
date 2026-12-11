@@ -27,6 +27,7 @@ import {
   Map3DModeType
 } from '../components/GoogleMap3DFlyover';
 import {
+  computeReliefScore,
   Flyover3DCameraPreset,
   NEXT_3D_CAMERA_PRESET,
   resolve3DCameraParams,
@@ -683,10 +684,11 @@ function resolveHeaderCameraMode(
 function resolveSelected3DCameraParams(
   profile: ReturnType<typeof resolveSport3DProfile>,
   cameraPreset: Flyover3DCameraPreset,
-  lastNonCustomPreset: Flyover3DCameraPreset
+  lastNonCustomPreset: Flyover3DCameraPreset,
+  reliefScore: number
 ) {
   const presetForParams = cameraPreset === 'custom' ? lastNonCustomPreset : cameraPreset;
-  const resolved = resolve3DCameraParams(profile, presetForParams);
+  const resolved = resolve3DCameraParams(profile, presetForParams, reliefScore);
   return cameraPreset === 'custom' ? { ...resolved, label: 'Custom' } : resolved;
 }
 
@@ -879,10 +881,12 @@ export function FlyoverScreen() {
   ]);
 
   const sport3DProfile = resolveSport3DProfile(activityType, playback.totalDistanceMeters);
+  const reliefScore = computeReliefScore(playback.totalDistanceMeters, elevationGainMeters);
   const camera3D = resolveSelected3DCameraParams(
     sport3DProfile,
     cameraPreset3D,
-    lastNonCustomCameraPreset
+    lastNonCustomCameraPreset,
+    reliefScore
   );
   const showChrome = !isTheaterMode;
 

@@ -178,4 +178,136 @@ class FlyoverMathTest {
 
     assertEquals(routePoint, result)
   }
+
+  @Test
+  fun curvatureFactor_distinguishesStraightGentleAndHairpinTurns() {
+    val start = TrackPoint(45.000, 6.000, 500.0)
+    val mid = TrackPoint(45.002, 6.000, 500.0) // ~222 m north
+    val straightAhead = TrackPoint(45.004, 6.000, 500.0)
+    val rightAngleEast = TrackPoint(45.002, 6.003, 500.0) // ~235 m east (90 deg turn)
+    val hairpinSouth = TrackPoint(45.000, 6.0005, 500.0) // ~180 deg reversal
+
+    assertEquals(0.0, FlyoverMath.computeCurvatureFactor(start, mid, straightAhead), 1e-6)
+    val rightAngleFactor = FlyoverMath.computeCurvatureFactor(start, mid, rightAngleEast)
+    assertTrue("Expected strong curvature on 90° bend, got $rightAngleFactor", rightAngleFactor > 0.8)
+    assertEquals(1.0, FlyoverMath.computeCurvatureFactor(start, mid, hairpinSouth), 1e-6)
+  }
+
+  @Test
+  fun terrainAndCurvatureTargets_pitchesSteeperOnDescentAndHugsCorridorInTurns() {
+    val flat = FlyoverMath.computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = 65.0,
+      baseRangeMeters = 800.0,
+      grade = 0.0,
+      curvatureFactor = 0.0,
+      minTiltDegrees = 0.0,
+      maxTiltDegrees = 85.0,
+      minRangeMeters = 50.0,
+      maxRangeMeters = 20_000.0
+    )
+    assertEquals(65.0, flat.tiltDegrees, 1e-6)
+    assertEquals(800.0, flat.rangeMeters, 1e-6)
+    assertEquals(FlyoverMath.BASE_HEADING_SMOOTHING_TAU_SEC, flat.headingTauSeconds, 1e-6)
+
+    // Steep descent (-10%) must pitch steeper (lower tilt), never flatter into the ridge behind.
+    val descent = FlyoverMath.computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = 65.0,
+      baseRangeMeters = 800.0,
+      grade = -0.10,
+      curvatureFactor = 0.0,
+      minTiltDegrees = 0.0,
+      maxTiltDegrees = 85.0,
+      minRangeMeters = 50.0,
+      maxRangeMeters = 20_000.0
+    )
+    assertEquals(55.0, descent.tiltDegrees, 1e-6)
+    assertTrue(descent.rangeMeters < 800.0)
+
+    // Tight turn (curvature = 1.0) pulls range in, pitches steeper, and speeds up heading tracking.
+    val hairpin = FlyoverMath.computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = 65.0,
+      baseRangeMeters = 800.0,
+      grade = 0.0,
+      curvatureFactor = 1.0,
+      minTiltDegrees = 0.0,
+      maxTiltDegrees = 85.0,
+      minRangeMeters = 50.0,
+      maxRangeMeters = 20_000.0
+    )
+    assertEquals(51.0, hairpin.tiltDegrees, 1e-6)
+    assertEquals(624.0, hairpin.rangeMeters, 1e-6)
+    assertEquals(FlyoverMath.MIN_CURVATURE_HEADING_TAU_SEC, hairpin.headingTauSeconds, 1e-6)
+
+    // Helicopter baseline (35°) already clears ridges and should not reduce tilt further.
+    val heliDescent = FlyoverMath.computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = 35.0,
+      baseRangeMeters = 1600.0,
+      grade = -0.10,
+      curvatureFactor = 1.0,
+      minTiltDegrees = 0.0,
+      maxTiltDegrees = 85.0,
+      minRangeMeters = 50.0,
+      maxRangeMeters = 20_000.0
+    )
+    assertEquals(35.0, heliDescent.tiltDegrees, 1e-6)
+  }
+
+  @Test
+  fun sightlineClearanceTilt_risesOverBehindRidgeAndIgnoresFlatOrOffAxisPoints() {
+    // Track runs due north (heading = 0°); camera eye sits due south (backBearing = 180°).
+    // Point 0 is a high ridge ~333 m south of point 3.
+    val ridgeTrack = listOf(
+      TrackPoint(45.000, 6.0, 2000.0), // ~333 m south of target, +270 m higher
+      TrackPoint(45.001, 6.0, 1900.0),
+      TrackPoint(45.002, 6.0, 1800.0),
+      TrackPoint(45.003, 6.0, 1730.0)  // current target
+    )
+    val distances = DoubleArray(ridgeTrack.size)
+    for (i in 1 until ridgeTrack.size) {
+      distances[i] = distances[i - 1] + FlyoverMath.haversineMeters(ridgeTrack[i - 1], ridgeTrack[i])
+    }
+
+    val clearedTilt = FlyoverMath.computeSightlineClearanceTilt(
+      track = ridgeTrack,
+      trackDistances = distances,
+      currentSegmentIndex = ridgeTrack.lastIndex,
+      currentDistanceMeters = distances.last(),
+      targetPoint = ridgeTrack.last(),
+      targetAltitudeMeters = 1740.0,
+      headingDegrees = 0.0,
+      proposedTiltDegrees = 65.0,
+      rangeMeters = 800.0
+    )
+    assertTrue("Expected tilt to pitch steeper (< 50°) to clear ridge, got $clearedTilt", clearedTilt < 50.0)
+    assertTrue(clearedTilt >= FlyoverMath.MIN_REACTIVE_TILT_DEGREES)
+
+    // Flat track must not alter proposed tilt.
+    val flatTrack = ridgeTrack.map { it.copy(altitude = 500.0) }
+    val flatTilt = FlyoverMath.computeSightlineClearanceTilt(
+      track = flatTrack,
+      trackDistances = distances,
+      currentSegmentIndex = flatTrack.lastIndex,
+      currentDistanceMeters = distances.last(),
+      targetPoint = flatTrack.last(),
+      targetAltitudeMeters = 510.0,
+      headingDegrees = 0.0,
+      proposedTiltDegrees = 65.0,
+      rangeMeters = 800.0
+    )
+    assertEquals(65.0, flatTilt, 1e-6)
+
+    // Looking south (heading = 180°): the ridge is ahead of the target, not behind the camera.
+    val lookingBackTilt = FlyoverMath.computeSightlineClearanceTilt(
+      track = ridgeTrack,
+      trackDistances = distances,
+      currentSegmentIndex = ridgeTrack.lastIndex,
+      currentDistanceMeters = distances.last(),
+      targetPoint = ridgeTrack.last(),
+      targetAltitudeMeters = 1740.0,
+      headingDegrees = 180.0,
+      proposedTiltDegrees = 65.0,
+      rangeMeters = 800.0
+    )
+    assertEquals(65.0, lookingBackTilt, 1e-6)
+  }
 }

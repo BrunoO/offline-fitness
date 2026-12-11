@@ -208,4 +208,223 @@ internal object FlyoverMath {
   fun shortestSignedAngularDelta(fromDeg: Double, toDeg: Double): Double {
     return ((normalizeBearing(toDeg) - normalizeBearing(fromDeg) + 540.0) % 360.0) - 180.0
   }
+
+  data class CameraReactiveTargets(
+    val tiltDegrees: Double,
+    val rangeMeters: Double,
+    val headingTauSeconds: Double
+  )
+
+  const val MIN_REACTIVE_TILT_DEGREES = 32.0
+  const val HELI_TILT_REFERENCE_DEGREES = 35.0
+  const val TILT_ADAPTATION_SPAN_DEGREES = 30.0
+  const val CLIMB_GRADE_START = 0.05
+  const val CLIMB_GRADE_SPAN = 0.07
+  const val CLIMB_RANGE_BOOST_FRACTION = 0.25
+  const val CLIMB_TILT_OFFSET_DEGREES = 5.0
+  const val DESCENT_GRADE_START = 0.04
+  const val DESCENT_GRADE_SPAN = 0.06
+  const val DESCENT_RANGE_TUCK_FRACTION = 0.10
+  const val DESCENT_TILT_OFFSET_DEGREES = 10.0
+  const val CURVATURE_START_DEGREES = 25.0
+  const val CURVATURE_SPAN_DEGREES = 70.0
+  const val CURVATURE_TILT_OFFSET_DEGREES = 14.0
+  const val CURVATURE_RANGE_TUCK_FRACTION = 0.22
+  const val BASE_HEADING_SMOOTHING_TAU_SEC = 1.2
+  const val MIN_CURVATURE_HEADING_TAU_SEC = 0.55
+  const val SIGHTLINE_MIN_DISTANCE_METERS = 25.0
+  const val SIGHTLINE_MIN_OBSTRUCTION_HEIGHT_METERS = 15.0
+  const val SIGHTLINE_MAX_MARGIN_METERS = 45.0
+  const val SIGHTLINE_MARGIN_DISTANCE_RATIO = 0.12
+  const val SIGHTLINE_CORRIDOR_MIN_HALF_WIDTH_METERS = 80.0
+  const val SIGHTLINE_CORRIDOR_HALF_WIDTH_RATIO = 0.25
+  const val SIGHTLINE_SAMPLE_STEP_METERS = 25.0
+
+  /**
+   * Computes a normalized curvature factor in [0, 1] from the angular turn between
+   * the incoming segment (behind -> current) and outgoing segment (current -> ahead).
+   */
+  fun computeCurvatureFactor(
+    behindPoint: TrackPoint,
+    currentPoint: TrackPoint,
+    aheadPoint: TrackPoint
+  ): Double {
+    val distIn = haversineMeters(behindPoint, currentPoint)
+    val distOut = haversineMeters(currentPoint, aheadPoint)
+    if (distIn < 20.0 || distOut < 20.0) return 0.0
+    val bearingIn = computeBearing(behindPoint, currentPoint)
+    val bearingOut = computeBearing(currentPoint, aheadPoint)
+    val turnDeg = kotlin.math.abs(shortestSignedAngularDelta(bearingIn, bearingOut))
+    return ((turnDeg - CURVATURE_START_DEGREES) / CURVATURE_SPAN_DEGREES).coerceIn(0.0, 1.0)
+  }
+
+  /**
+   * Computes terrain- and curvature-reactive camera targets (tilt, range, heading lag).
+   * Unlike the previous descent rule that pitched flatter into the ridge behind the athlete,
+   * both steep climbs and steep descents pitch steeper (lower tilt) to preserve sightlines.
+   * High-curvature bends also pull range in and speed up heading tracking to hug the corridor.
+   */
+  fun computeTerrainAndCurvatureTargets(
+    baseTiltDegrees: Double,
+    baseRangeMeters: Double,
+    grade: Double,
+    curvatureFactor: Double,
+    minTiltDegrees: Double,
+    maxTiltDegrees: Double,
+    minRangeMeters: Double,
+    maxRangeMeters: Double
+  ): CameraReactiveTargets {
+    val safeGrade = if (grade.isFinite()) grade else 0.0
+    val safeCurvature = if (curvatureFactor.isFinite()) curvatureFactor.coerceIn(0.0, 1.0) else 0.0
+    // Scale tilt reductions smoothly down to 0 at Helicopter-level tilts (<= 35°)
+    // so already steep overview presets stay steady while Drone/Chase get full clearance.
+    val tiltAdaptScale = ((baseTiltDegrees - HELI_TILT_REFERENCE_DEGREES) / TILT_ADAPTATION_SPAN_DEGREES)
+      .coerceIn(0.0, 1.0)
+
+    var gradeTiltReduction = 0.0
+    var gradeRangeScale = 1.0
+    when {
+      safeGrade > CLIMB_GRADE_START -> {
+        val factor = ((safeGrade - CLIMB_GRADE_START) / CLIMB_GRADE_SPAN).coerceIn(0.0, 1.0)
+        gradeTiltReduction = CLIMB_TILT_OFFSET_DEGREES * factor * tiltAdaptScale
+        gradeRangeScale = 1.0 + CLIMB_RANGE_BOOST_FRACTION * factor
+      }
+      safeGrade < -DESCENT_GRADE_START -> {
+        val factor = ((-safeGrade - DESCENT_GRADE_START) / DESCENT_GRADE_SPAN).coerceIn(0.0, 1.0)
+        gradeTiltReduction = DESCENT_TILT_OFFSET_DEGREES * factor * tiltAdaptScale
+        gradeRangeScale = 1.0 - DESCENT_RANGE_TUCK_FRACTION * factor
+      }
+    }
+
+    val curvatureTiltReduction = CURVATURE_TILT_OFFSET_DEGREES * safeCurvature * tiltAdaptScale
+    val curvatureRangeScale = 1.0 - CURVATURE_RANGE_TUCK_FRACTION * safeCurvature
+
+    val tiltFloor = min(baseTiltDegrees, max(minTiltDegrees, MIN_REACTIVE_TILT_DEGREES))
+    val targetTilt = (baseTiltDegrees - gradeTiltReduction - curvatureTiltReduction)
+      .coerceIn(tiltFloor, maxTiltDegrees)
+    val targetRange = (baseRangeMeters * gradeRangeScale * curvatureRangeScale)
+      .coerceIn(minRangeMeters, maxRangeMeters)
+    val headingTau = BASE_HEADING_SMOOTHING_TAU_SEC -
+      (BASE_HEADING_SMOOTHING_TAU_SEC - MIN_CURVATURE_HEADING_TAU_SEC) * safeCurvature
+
+    return CameraReactiveTargets(
+      tiltDegrees = targetTilt,
+      rangeMeters = targetRange,
+      headingTauSeconds = headingTau
+    )
+  }
+
+  /**
+   * Checks recorded track points behind the current position along the camera's back-ray.
+   * Whenever higher track terrain intrudes into the camera-to-target sightline cone, returns
+   * a steeper (smaller) tilt so the camera rises over the ridge rather than ducking behind it.
+   */
+  fun computeSightlineClearanceTilt(
+    track: List<TrackPoint>,
+    trackDistances: DoubleArray,
+    currentSegmentIndex: Int,
+    currentDistanceMeters: Double,
+    targetPoint: TrackPoint,
+    targetAltitudeMeters: Double,
+    headingDegrees: Double,
+    proposedTiltDegrees: Double,
+    rangeMeters: Double
+  ): Double {
+    if (!isValidSightlineInput(track, trackDistances, targetAltitudeMeters, proposedTiltDegrees, rangeMeters)) {
+      return proposedTiltDegrees
+    }
+
+    val eyeHorizontalDist = rangeMeters * sin(Math.toRadians(proposedTiltDegrees.coerceIn(1.0, 89.0)))
+    if (eyeHorizontalDist < SIGHTLINE_MIN_DISTANCE_METERS) {
+      return proposedTiltDegrees
+    }
+
+    val backBearing = normalizeBearing(headingDegrees + 180.0)
+    val maxTrackLookBack = max(eyeHorizontalDist * 1.5, 900.0)
+    val startIdx = currentSegmentIndex.coerceIn(0, track.lastIndex)
+
+    var bestTilt = proposedTiltDegrees
+    var lastEvaluatedDist = Double.POSITIVE_INFINITY
+
+    for (i in startIdx downTo 0) {
+      val ptDist = trackDistances[i]
+      val arcBehind = currentDistanceMeters - ptDist
+      if (arcBehind > maxTrackLookBack) break
+      if (arcBehind < SIGHTLINE_MIN_DISTANCE_METERS || lastEvaluatedDist - ptDist < SIGHTLINE_SAMPLE_STEP_METERS) {
+        continue
+      }
+      lastEvaluatedDist = ptDist
+
+      val required = evaluateSightlineObstructionTilt(
+        candidatePoint = track[i],
+        targetPoint = targetPoint,
+        targetAltitudeMeters = targetAltitudeMeters,
+        backBearing = backBearing,
+        eyeHorizontalDist = eyeHorizontalDist,
+        proposedTiltDegrees = proposedTiltDegrees
+      )
+      if (required < bestTilt) {
+        bestTilt = required
+      }
+    }
+
+    val floor = min(proposedTiltDegrees, MIN_REACTIVE_TILT_DEGREES)
+    return bestTilt.coerceIn(floor, proposedTiltDegrees)
+  }
+
+  private fun isValidSightlineInput(
+    track: List<TrackPoint>,
+    trackDistances: DoubleArray,
+    targetAltitudeMeters: Double,
+    proposedTiltDegrees: Double,
+    rangeMeters: Double
+  ): Boolean {
+    return track.size >= 2 &&
+      trackDistances.size == track.size &&
+      targetAltitudeMeters.isFinite() &&
+      proposedTiltDegrees.isFinite() &&
+      rangeMeters.isFinite() &&
+      rangeMeters > 0.0
+  }
+
+  private fun evaluateSightlineObstructionTilt(
+    candidatePoint: TrackPoint,
+    targetPoint: TrackPoint,
+    targetAltitudeMeters: Double,
+    backBearing: Double,
+    eyeHorizontalDist: Double,
+    proposedTiltDegrees: Double
+  ): Double {
+    if (!candidatePoint.altitude.isFinite()) return proposedTiltDegrees
+    val heightAboveTarget = candidatePoint.altitude - targetAltitudeMeters
+    if (heightAboveTarget <= SIGHTLINE_MIN_OBSTRUCTION_HEIGHT_METERS) return proposedTiltDegrees
+
+    val horizDist = haversineMeters(targetPoint, candidatePoint)
+    if (horizDist < SIGHTLINE_MIN_DISTANCE_METERS || horizDist > eyeHorizontalDist + 150.0) {
+      return proposedTiltDegrees
+    }
+
+    val bearingToPt = computeBearing(targetPoint, candidatePoint)
+    val angleOffsetRad = Math.toRadians(kotlin.math.abs(shortestSignedAngularDelta(backBearing, bearingToPt)))
+    if (angleOffsetRad >= Math.PI / 2.0) return proposedTiltDegrees
+
+    val alongRay = horizDist * cos(angleOffsetRad)
+    if (alongRay < SIGHTLINE_MIN_DISTANCE_METERS || alongRay > eyeHorizontalDist) return proposedTiltDegrees
+
+    val lateralDist = horizDist * sin(angleOffsetRad)
+    val corridorHalfWidth = max(
+      SIGHTLINE_CORRIDOR_MIN_HALF_WIDTH_METERS,
+      alongRay * SIGHTLINE_CORRIDOR_HALF_WIDTH_RATIO
+    )
+    if (lateralDist >= corridorHalfWidth) return proposedTiltDegrees
+
+    // Smoothstep lateral feathering avoids sudden tilt pops at the cone boundary.
+    val edgeRatio = (1.0 - lateralDist / corridorHalfWidth).coerceIn(0.0, 1.0)
+    val lateralWeight = edgeRatio * edgeRatio * (3.0 - 2.0 * edgeRatio)
+
+    val margin = min(SIGHTLINE_MAX_MARGIN_METERS, alongRay * SIGHTLINE_MARGIN_DISTANCE_RATIO)
+    val requiredElevationDeg = Math.toDegrees(atan2(heightAboveTarget + margin, alongRay))
+    val requiredTilt = (90.0 - requiredElevationDeg).coerceIn(MIN_REACTIVE_TILT_DEGREES, proposedTiltDegrees)
+    return proposedTiltDegrees - (proposedTiltDegrees - requiredTilt) * lateralWeight
+  }
 }
