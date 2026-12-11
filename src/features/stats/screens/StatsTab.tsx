@@ -1,4 +1,3 @@
-import { useActivitiesContext } from '@/features/activities';
 import { ResolvedTheme, useTheme } from '@/theme';
 import { IconButton, StatsTabScreenProps } from '@/shared';
 import { STATS_SEGMENTS, StatsSegment } from '@/constants';
@@ -549,7 +548,6 @@ function resolveSegmentFromParams(params?: {
 }
 
 export function StatsTab({ navigation, route }: Readonly<StatsTabProps>): JSX.Element {
-  useActivitiesContext();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme), [theme]);

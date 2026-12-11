@@ -1,10 +1,4 @@
-import {
-  Activity,
-  ChipMultiSelect,
-  MainTabNavigationProp,
-  seconds_to_label,
-  simpleLogger
-} from '@/shared';
+import { Activity, ChipMultiSelect, MainTabNavigationProp, seconds_to_label } from '@/shared';
 
 import { monthlyData2, MonthSummary } from '../services/stats';
 
@@ -74,7 +68,7 @@ function HorizontalBarChart({
     __label: string;
   };
 
-  const chartHeight = data.length * 30; // Adjust to change the height per bar
+  const chartHeight = data.length * 30 + 40; // 30px per bar + 20px top/bottom padding
   const processed: ProcessedDatum[] = data.map(d => {
     const raw = accessFunction(d);
     const isZero = raw <= 0 || Number.isNaN(raw);
@@ -256,7 +250,73 @@ export function RecentMonthsScreen(): JSX.Element {
     );
   };
 
-  simpleLogger.warn('leaving RecentMonthsScreen', 'length mData', mData.length);
+  const renderEmpty = () => (
+    <View style={styles.loadingContainer}>
+      <Text style={styles.loadingText}>No monthly data yet</Text>
+      <Text style={styles.loadingSubtext}>Record or restore activities to see monthly stats</Text>
+    </View>
+  );
+
+  let content: JSX.Element;
+  if (mData.length === 0) {
+    content = fetchingData ? showInProgress() : renderEmpty();
+  } else {
+    content = (
+      <ScrollView
+        contentContainerStyle={styles.scrollContainer}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={fetchingData}
+            onRefresh={refreshActivities}
+            tintColor={theme.primary}
+          />
+        }
+      >
+        <Text style={styles.chartSubtitle}>Tap any month to view its activities</Text>
+        <View style={styles.chartCard}>
+          <HorizontalBarChart
+            title={`Distance last ${numberRecentMonths} months`}
+            data={mData}
+            barColor={theme.chartSeries[0]}
+            accessFunction={(d: MonthSummary) => d.distance}
+            labelFunction={({ datum }: { datum: MonthSummary }) =>
+              `${formatDateAxis(datum.month) + ' - ' + datum.distance.toFixed(0)}km`
+            }
+            invertedAxis={false}
+            onSelectMonth={handleMonthPress}
+          />
+        </View>
+        <View style={styles.chartCard}>
+          <HorizontalBarChart
+            title={`Elevation last ${numberRecentMonths} months`}
+            data={mData}
+            barColor={theme.chartSeries[3]}
+            accessFunction={(d: MonthSummary) => d.elevation}
+            labelFunction={({ datum }: { datum: MonthSummary }) =>
+              `${formatDateAxis(datum.month) + ' - ' + datum.elevation.toFixed(0)}m`
+            }
+            invertedAxis={true}
+            onSelectMonth={handleMonthPress}
+          />
+        </View>
+        <View style={styles.chartCard}>
+          <HorizontalBarChart
+            title={`Time last ${numberRecentMonths} months (${useElapsedTime ? 'Elapsed' : 'Moving'})`}
+            data={mData}
+            barColor={theme.chartSeries[4]}
+            accessFunction={(d: MonthSummary) => d.time ?? 0}
+            labelFunction={({ datum }: { datum: MonthSummary }) =>
+              `${formatDateAxis(datum.month) + ' - ' + seconds_to_label(Math.round((datum.time ?? 0) * 3600))}`
+            }
+            invertedAxis={false}
+            onSelectMonth={handleMonthPress}
+          />
+        </View>
+      </ScrollView>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <View style={styles.filterContainer}>
@@ -267,63 +327,7 @@ export function RecentMonthsScreen(): JSX.Element {
           includeAll
         />
       </View>
-
-      {mData.length === 0 ? (
-        showInProgress()
-      ) : (
-        <ScrollView
-          contentContainerStyle={styles.scrollContainer}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={fetchingData}
-              onRefresh={refreshActivities}
-              tintColor={theme.primary}
-            />
-          }
-        >
-          <Text style={styles.chartSubtitle}>Tap any month to view its activities</Text>
-          <View style={styles.chartCard}>
-            <HorizontalBarChart
-              title={`Distance last ${numberRecentMonths} months`}
-              data={mData}
-              barColor={theme.chartSeries[0]}
-              accessFunction={(d: MonthSummary) => d.distance}
-              labelFunction={({ datum }: { datum: MonthSummary }) =>
-                `${formatDateAxis(datum.month) + ' - ' + datum.distance.toFixed(0)}km`
-              }
-              invertedAxis={false}
-              onSelectMonth={handleMonthPress}
-            />
-          </View>
-          <View style={styles.chartCard}>
-            <HorizontalBarChart
-              title={`Elevation last ${numberRecentMonths} months`}
-              data={mData}
-              barColor={theme.chartSeries[3]}
-              accessFunction={(d: MonthSummary) => d.elevation}
-              labelFunction={({ datum }: { datum: MonthSummary }) =>
-                `${formatDateAxis(datum.month) + ' - ' + datum.elevation.toFixed(0)}m`
-              }
-              invertedAxis={true}
-              onSelectMonth={handleMonthPress}
-            />
-          </View>
-          <View style={styles.chartCard}>
-            <HorizontalBarChart
-              title={`Time last ${numberRecentMonths} months (${useElapsedTime ? 'Elapsed' : 'Moving'})`}
-              data={mData}
-              barColor={theme.chartSeries[4]}
-              accessFunction={(d: MonthSummary) => d.time ?? 0}
-              labelFunction={({ datum }: { datum: MonthSummary }) =>
-                `${formatDateAxis(datum.month) + ' - ' + seconds_to_label(Math.round((datum.time ?? 0) * 3600))}`
-              }
-              invertedAxis={false}
-              onSelectMonth={handleMonthPress}
-            />
-          </View>
-        </ScrollView>
-      )}
+      {content}
     </View>
   );
 }

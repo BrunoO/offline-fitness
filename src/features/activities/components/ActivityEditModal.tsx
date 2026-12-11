@@ -1329,9 +1329,8 @@ export function ActivityEditModal({
       onClose();
     } catch {
       setErrorMessage('Failed to save changes. Please try again.');
-    } finally {
-      setIsSaving(false);
     }
+    setIsSaving(false);
   };
 
   const handleSavePress = () => {

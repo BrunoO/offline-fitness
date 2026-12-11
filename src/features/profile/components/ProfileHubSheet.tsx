@@ -78,10 +78,9 @@ export function ProfileHubSheet({
       });
     } catch (error) {
       simpleLogger.error('Data export failed from Profile Hub', error);
-    } finally {
-      setExportVisible(false);
-      setExportProgress(0);
     }
+    setExportVisible(false);
+    setExportProgress(0);
   }, []);
 
   const handleProfilePress = useCallback(() => {

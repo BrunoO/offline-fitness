@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect } from 'react';
-import { PermissionsAndroid, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform } from 'react-native';
 
 const ANDROID_12_API_LEVEL = 31;
 
@@ -8,7 +8,7 @@ export function useHeartRatePermissions() {
 
   useEffect(() => {
     let mounted = true;
-    void (async () => {
+    const checkPermissions = async () => {
       if (Platform.OS !== 'android') {
         if (mounted) setGranted(true);
         return;
@@ -31,9 +31,18 @@ export function useHeartRatePermissions() {
       } catch {
         if (mounted) setGranted(false);
       }
-    })();
+    };
+
+    void checkPermissions();
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        void checkPermissions();
+      }
+    });
+
     return () => {
       mounted = false;
+      subscription.remove();
     };
   }, []);
 

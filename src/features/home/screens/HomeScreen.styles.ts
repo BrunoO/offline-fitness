@@ -138,7 +138,7 @@ export const createStyles = (theme: ResolvedTheme) =>
     },
     noDataText: {
       fontSize: 16,
-      color: theme.textSubtle,
+      color: theme.textMuted,
       fontStyle: 'italic'
     },
     footerCard: {

@@ -268,7 +268,7 @@ export function RecentWeeksScreen(): JSX.Element {
 
   return (
     <View style={styles.container}>
-      {wkData.length === 0 ? <ShowInProgress /> : null}
+      {wkData.length === 0 && fetchingData ? <ShowInProgress /> : null}
       <FlashList
         data={wkData}
         renderItem={renderItemBound}

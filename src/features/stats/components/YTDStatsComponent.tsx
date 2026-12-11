@@ -369,6 +369,7 @@ const createStyles = (theme: ResolvedTheme) =>
       fontSize: 20,
       fontWeight: 'bold',
       textAlign: 'center',
+      color: theme.textStrong,
       marginBottom: 10
     },
     metricsRow: {
@@ -405,6 +406,7 @@ const createStyles = (theme: ResolvedTheme) =>
     summaryTitle: {
       fontSize: 18,
       fontWeight: 'bold',
+      color: theme.textStrong,
       marginBottom: 10
     },
     summaryTable: {
@@ -421,15 +423,18 @@ const createStyles = (theme: ResolvedTheme) =>
     },
     summaryHeader: {
       fontWeight: 'bold',
+      color: theme.textStrong,
       flex: 1,
       textAlign: 'center'
     },
     summaryCellLabel: {
       fontWeight: 'bold',
+      color: theme.text,
       flex: 1
     },
     summaryCell: {
       flex: 1,
+      color: theme.text,
       textAlign: 'center'
     }
   });

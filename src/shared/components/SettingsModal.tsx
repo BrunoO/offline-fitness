@@ -54,6 +54,10 @@ const formatBytes = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+function switchThumbColor(enabled: boolean, theme: ResolvedTheme): string {
+  return enabled ? theme.onPrimary : theme.text;
+}
+
 export function SettingsModal({
   visible,
   onClose
@@ -241,9 +245,8 @@ export function SettingsModal({
                 'Could not clear activities',
                 `${message}. Nothing was discarded from the display — try again, and restore only once this succeeds.`
               );
-            } finally {
-              setIsClearingActivities(false);
             }
+            setIsClearingActivities(false);
           }
         }
       ]
@@ -414,7 +417,7 @@ export function SettingsModal({
                 value={lowResourceMode}
                 onValueChange={handleToggleLowResourceMode}
                 trackColor={{ false: theme.border, true: theme.primary }}
-                thumbColor={theme.onPrimary}
+                thumbColor={switchThumbColor(lowResourceMode, theme)}
               />
             </View>
 
@@ -429,7 +432,7 @@ export function SettingsModal({
                 value={splitsAudioEnabled}
                 onValueChange={handleToggleAudio}
                 trackColor={{ false: theme.border, true: theme.primary }}
-                thumbColor={theme.onPrimary}
+                thumbColor={switchThumbColor(splitsAudioEnabled, theme)}
               />
             </View>
             <View style={styles.diagnosticsRow}>
@@ -438,7 +441,7 @@ export function SettingsModal({
                 value={splitsHapticEnabled}
                 onValueChange={handleToggleHaptic}
                 trackColor={{ false: theme.border, true: theme.primary }}
-                thumbColor={theme.onPrimary}
+                thumbColor={switchThumbColor(splitsHapticEnabled, theme)}
               />
             </View>
             <Text style={styles.sectionNote}>Split interval</Text>
