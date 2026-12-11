@@ -37,24 +37,26 @@ export function readHeartRateLog(
   return { samples, skipped };
 }
 
+const textEncoder = new TextEncoder();
+
 /**
  * Appends one heart-rate sample to the session's log. Safe to call repeatedly
  * during a live recording.
  */
 export function appendHeartRateSample(logUri: string, sample: HeartRateSample): void {
   const file = new File(logUri);
-  const line = `${JSON.stringify(sample)}\n`;
+  const encoded = textEncoder.encode(`${JSON.stringify(sample)}\n`);
   if (file.exists) {
     const handle = file.open();
     try {
       handle.offset = handle.size ?? 0;
       // SDK 58 made writeBytes() async; this append API is synchronous by contract.
-      handle.writeBytesSync(new TextEncoder().encode(line));
+      handle.writeBytesSync(encoded);
     } finally {
       handle.close();
     }
   } else {
     // SDK 58 made write() async; keep this function synchronous for callers.
-    file.writeSync(new TextEncoder().encode(line));
+    file.writeSync(encoded);
   }
 }

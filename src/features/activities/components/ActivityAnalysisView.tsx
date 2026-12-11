@@ -1484,15 +1484,11 @@ function extractSplitRate(split: StreamSplit, paceSport: boolean): number {
 }
 
 function computeSplitBarWidthPercent(
-  split: StreamSplit,
-  splits: readonly StreamSplit[],
-  paceSport: boolean
+  currentRate: number,
+  minRate: number,
+  maxRate: number
 ): number {
-  const rates = splits.map(s => extractSplitRate(s, paceSport)).filter(r => r > 0);
-  if (rates.length === 0) return 50;
-  const minRate = Math.min(...rates);
-  const maxRate = Math.max(...rates);
-  const currentRate = extractSplitRate(split, paceSport);
+  if (minRate === Infinity || maxRate <= 0) return 50;
   if (maxRate <= minRate) return 85;
   const normalized = (currentRate - minRate) / (maxRate - minRate);
   return Math.round(38 + normalized * 62);
@@ -1516,6 +1512,18 @@ function SplitsSection({
   const paceSport = isPaceSport(activityType);
   const hasElevation = splits.some(s => s.elevationDeltaM !== null);
   const hasHeartRate = splits.some(s => s.avgHeartRateBpm !== null);
+  const { minRate, maxRate } = useMemo(() => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const s of splits) {
+      const rate = extractSplitRate(s, paceSport);
+      if (rate > 0) {
+        if (rate < min) min = rate;
+        if (rate > max) max = rate;
+      }
+    }
+    return { minRate: min, maxRate: max };
+  }, [splits, paceSport]);
 
   return (
     <View style={styles.sectionCard}>
@@ -1540,7 +1548,11 @@ function SplitsSection({
         const rateLabel = paceSport
           ? formatPace(split.paceMinPerKm)
           : `${split.speedKmh.toFixed(1)}`;
-        const widthPct = computeSplitBarWidthPercent(split, splits, paceSport);
+        const widthPct = computeSplitBarWidthPercent(
+          extractSplitRate(split, paceSport),
+          minRate,
+          maxRate
+        );
 
         return (
           <View
@@ -2060,7 +2072,34 @@ export function ActivityAnalysisView({
   // workaround for Strava swimming activities (altitude data is not good enough)
   const altitudeData = item.type === 'Swim' ? undefined : loadedStream?.streamSet.altitude;
   const heartRateData = loadedStream?.streamSet.heartrate;
-  const { altitudeDataXY, elevationGain, heartRateDataXY, hasDistanceAxis } = computeData();
+  const { altitudeDataXY, elevationGain, heartRateDataXY, hasDistanceAxis } = useMemo(() => {
+    const hrXY = heartRateData ? buildHeartRateXY(heartRateData, timeData ?? []) : undefined;
+
+    if (!altitudeData || (!timeData && !coordinates)) {
+      return {
+        altitudeDataXY: undefined,
+        elevationGain: undefined,
+        heartRateDataXY: hrXY,
+        hasDistanceAxis: false
+      };
+    }
+
+    const { xValues, hasDistanceAxis: isDistance } = buildProfileXValues(
+      altitudeData.length,
+      coordinates,
+      timeData
+    );
+
+    const altXY = altitudeData.map((y, i) => ({ x: xValues[i], y }));
+    const elGain = buildElevationGainSeries(altitudeData, xValues, item.total_elevation_gain);
+
+    return {
+      altitudeDataXY: altXY,
+      elevationGain: elGain,
+      heartRateDataXY: hrXY,
+      hasDistanceAxis: isDistance
+    };
+  }, [altitudeData, coordinates, heartRateData, timeData, item.total_elevation_gain]);
   const scrubDetails = useMemo(() => {
     if (scrubX === null || !altitudeDataXY || altitudeDataXY.length === 0) {
       return null;
@@ -2225,41 +2264,4 @@ export function ActivityAnalysisView({
       ) : null}
     </View>
   );
-
-  /**
-   * Computes the data for the altitude and elevation gain charts.
-   * If coordinates are present with matching length, uses cumulative distance (km)
-   * for the X-axis; otherwise falls back to elapsed time in hours.
-   * Uses deadband hysteresis so microscopic sensor noise is not accumulated
-   * into phantom elevation gain.
-   * @returns An object with the data for the charts.
-   */
-  function computeData() {
-    const hrXY = heartRateData ? buildHeartRateXY(heartRateData, timeData ?? []) : undefined;
-
-    if (!altitudeData || (!timeData && !coordinates)) {
-      return {
-        altitudeDataXY: undefined,
-        elevationGain: undefined,
-        heartRateDataXY: hrXY,
-        hasDistanceAxis: false
-      };
-    }
-
-    const { xValues, hasDistanceAxis: isDistance } = buildProfileXValues(
-      altitudeData.length,
-      coordinates,
-      timeData
-    );
-
-    const altXY = altitudeData.map((y, i) => ({ x: xValues[i], y }));
-    const elGain = buildElevationGainSeries(altitudeData, xValues, item.total_elevation_gain);
-
-    return {
-      altitudeDataXY: altXY,
-      elevationGain: elGain,
-      heartRateDataXY: hrXY,
-      hasDistanceAxis: isDistance
-    };
-  }
 }

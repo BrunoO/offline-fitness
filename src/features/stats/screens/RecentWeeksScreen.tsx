@@ -37,25 +37,29 @@ function computeStroke(theme: ResolvedTheme, goalAchieved: boolean): string {
  * @param extraValues Extra values for the week.
  * @returns A React component.
  */
+interface WeekItemData extends WeekSummary {
+  goalAchieved: boolean;
+}
+
 const Item = ({
   weekNumber,
   isoDate,
   summary,
   extraValues,
-  activities,
-  weeklyGoal
+  goalAchieved,
+  theme,
+  styles,
+  chartTheme
 }: {
   weekNumber: number;
   isoDate: Date;
   summary: { type: string; value: number }[];
   extraValues: Map<string, number>;
-  activities: Activity[];
-  weeklyGoal: string;
+  goalAchieved: boolean;
+  theme: ResolvedTheme;
+  styles: ReturnType<typeof createStyles>;
+  chartTheme: ReturnType<typeof createChartTheme>;
 }) => {
-  const theme = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
-  const chartTheme = useMemo(() => createChartTheme(theme), [theme]);
-  const goalAchieved = weeklyGoalAchieved(activities, weeklyGoal);
   const legend =
     (goalAchieved ? '✓ ' : '') +
     '🕐 ' +
@@ -147,10 +151,13 @@ const Item = ({
 
 /**
  * Renders a single item in the list.
- * @param item The item to render.
  * @returns A React component.
  */
-const renderItem = (weeklyGoal: string): ListRenderItem<WeekSummary> =>
+const renderItem = (
+  theme: ResolvedTheme,
+  styles: ReturnType<typeof createStyles>,
+  chartTheme: ReturnType<typeof createChartTheme>
+): ListRenderItem<WeekItemData> =>
   function RenderWeekItem({ item }) {
     return (
       <Item
@@ -158,15 +165,18 @@ const renderItem = (weeklyGoal: string): ListRenderItem<WeekSummary> =>
         isoDate={item.isoDate}
         summary={item.summary}
         extraValues={item.extraValues}
-        activities={item.activities}
-        weeklyGoal={weeklyGoal}
+        goalAchieved={item.goalAchieved}
+        theme={theme}
+        styles={styles}
+        chartTheme={chartTheme}
       />
     );
   };
 
 // Hoisted so FlashList receives a stable keyExtractor identity across renders
 // (an inline arrow would be a new function every render).
-const weekKeyExtractor = (item: WeekSummary): string => `${item.start_week}`;
+const weekKeyExtractor = (item: WeekItemData): string =>
+  `${item.isoDate.getUTCFullYear()}-W${item.start_week}`;
 
 /**
  * A component for separating items in the list.
@@ -223,6 +233,7 @@ const ShowInProgress = () => {
 export function RecentWeeksScreen(): JSX.Element {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const chartTheme = useMemo(() => createChartTheme(theme), [theme]);
   const { globalActivities, myActivitiesDiscovered, refreshActivities, fetchingData } =
     useActivitiesContext();
   // Derived (cheap): the React Compiler memoises this per-component, so a
@@ -238,15 +249,22 @@ export function RecentWeeksScreen(): JSX.Element {
   const { numberRecentWeeks, weeklyGoal, useElapsedTime } = useSettings();
 
   // weeklyData aggregates all activities into ISO weeks (O(n * weeks)); memoize
-  // so it only re-runs when its inputs change instead of every render.
-  const wkData = useMemo(
-    () => weeklyData(myActivitiesToUse, allActivitiesToUse, numberRecentWeeks, useElapsedTime),
-    [myActivitiesToUse, allActivitiesToUse, numberRecentWeeks, useElapsedTime]
+  // and precompute weeklyGoalAchieved per week so FlashList cells stay pure and fast.
+  const wkData = useMemo<WeekItemData[]>(
+    () =>
+      weeklyData(myActivitiesToUse, allActivitiesToUse, numberRecentWeeks, useElapsedTime).map(
+        week => ({
+          ...week,
+          goalAchieved: weeklyGoalAchieved(week.activities, weeklyGoal)
+        })
+      ),
+    [myActivitiesToUse, allActivitiesToUse, numberRecentWeeks, useElapsedTime, weeklyGoal]
   );
 
-  // Bind the module-level renderItem factory to the current weeklyGoal, cached so
-  // FlashList keeps a stable renderItem identity (otherwise every row re-renders).
-  const renderItemBound = useMemo(() => renderItem(weeklyGoal), [weeklyGoal]);
+  const renderItemBound = useMemo(
+    () => renderItem(theme, styles, chartTheme),
+    [theme, styles, chartTheme]
+  );
 
   return (
     <View style={styles.container}>

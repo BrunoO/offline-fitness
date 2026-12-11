@@ -55,6 +55,8 @@ function rotateLogFiles(dir: Directory, currentFile: File): void {
   currentLogBytes = 0;
 }
 
+const textEncoder = new TextEncoder();
+
 /**
  * Appends a single log entry to `<files>/diagnostics/js-log.jsonl`, rotating to
  * `js-log.prev.jsonl` when the current file exceeds 256 KB.
@@ -69,7 +71,7 @@ export function persistLogEntry(entry: LogEntry): void {
       level: levelName(entry.level),
       text: entry.text
     })}\n`;
-    const encoded = new TextEncoder().encode(line);
+    const encoded = textEncoder.encode(line);
 
     if (currentLogBytes < 0) {
       currentLogBytes = currentFile.exists ? (currentFile.size ?? 0) : 0;

@@ -71,7 +71,7 @@ export function ActivityCalendarPeriod({
   // is O(n log n) over activities; memoize so it only re-runs when its inputs
   // change instead of every render (the React Compiler cannot see across the
   // mutable Map/Set accumulators used below).
-  const markedDates = useMemo(() => {
+  const baseMarkedDates = useMemo(() => {
     // Pre-calculate week activities for all unique ISO weeks to avoid repeated calculations
     const weekActivitiesMap = new Map<string, Activity[]>();
     activities.forEach(activity => {
@@ -82,18 +82,6 @@ export function ActivityCalendarPeriod({
       }
       weekActivitiesMap.get(weekKey)!.push(activity);
     });
-
-    // Memoized function to check if weekly goal is achieved for a given date
-    const isWeeklyGoalAchieved = (date: string): boolean => {
-      const weekKey = isoWeekKeyFromDateString(`${date}T12:00:00`);
-      const weekActivities = weekActivitiesMap.get(weekKey) || [];
-
-      try {
-        return evaluateGoal(weeklyGoal, { activities: weekActivities });
-      } catch {
-        return false; // If goal evaluation fails, assume not achieved
-      }
-    };
 
     interface PeriodMarking {
       color?: string;
@@ -162,14 +150,22 @@ export function ActivityCalendarPeriod({
       streaks.push(currentStreak);
     }
 
-    // Pre-calculate goal achievements for all unique weeks to avoid repeated evaluation
+    // Cache goal evaluation per ISO weekKey (at most once per week, not once per day)
     const goalAchievementCache = new Map<string, boolean>();
     const getGoalAchievement = (date: string): boolean => {
-      if (goalAchievementCache.has(date)) {
-        return goalAchievementCache.get(date)!;
+      const weekKey = isoWeekKeyFromDateString(`${date}T12:00:00`);
+      const cached = goalAchievementCache.get(weekKey);
+      if (cached !== undefined) {
+        return cached;
       }
-      const result = isWeeklyGoalAchieved(date);
-      goalAchievementCache.set(date, result);
+      const weekActivities = weekActivitiesMap.get(weekKey) || [];
+      let result = false;
+      try {
+        result = evaluateGoal(weeklyGoal, { activities: weekActivities });
+      } catch {
+        result = false;
+      }
+      goalAchievementCache.set(weekKey, result);
       return result;
     };
 
@@ -211,32 +207,37 @@ export function ActivityCalendarPeriod({
       };
     }
 
-    // Handle selected date
-    if (marks[selectedDate]?.color) {
-      marks[selectedDate] = {
-        ...marks[selectedDate],
-        selected: true,
-        customContainerStyle: {
-          ...marks[selectedDate].customContainerStyle,
-          borderWidth: 2,
-          borderColor: theme.textStrong
-        }
-      };
-    } else {
-      marks[selectedDate] = {
-        ...marks[selectedDate],
-        selected: true,
-        textColor: theme.textStrong,
-        customContainerStyle: {
-          ...marks[selectedDate]?.customContainerStyle,
-          borderWidth: 2,
-          borderColor: theme.primary
-        }
-      };
-    }
-
     return marks;
-  }, [activities, theme, weeklyGoal, selectedDate]);
+  }, [activities, theme, weeklyGoal]);
+
+  // O(1) selected-date overlay so tapping a day never recomputes historical streaks/goals.
+  const markedDates = useMemo(() => {
+    const existing = baseMarkedDates[selectedDate];
+    const selectedMark = existing?.color
+      ? {
+          ...existing,
+          selected: true,
+          customContainerStyle: {
+            ...existing.customContainerStyle,
+            borderWidth: 2,
+            borderColor: theme.textStrong
+          }
+        }
+      : {
+          ...existing,
+          selected: true,
+          textColor: theme.textStrong,
+          customContainerStyle: {
+            ...existing?.customContainerStyle,
+            borderWidth: 2,
+            borderColor: theme.primary
+          }
+        };
+    return {
+      ...baseMarkedDates,
+      [selectedDate]: selectedMark
+    };
+  }, [baseMarkedDates, selectedDate, theme.textStrong, theme.primary]);
 
   /**
    * Handles the press event on a day in the calendar.

@@ -60,6 +60,8 @@ export interface FlyoverPlaybackOptions extends FlyoverPipelineOptions {
   loop?: boolean;
   /** Target full animation duration in seconds at 1x speed. Default: 30 */
   targetDurationSeconds?: number;
+  /** Whether to compute traveledCoordinates on each progress tick (needed for 2.5D, unused in 3D). Default: true */
+  includeTraveledCoordinates?: boolean;
 }
 
 export interface FlyoverPlaybackState {

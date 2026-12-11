@@ -734,7 +734,11 @@ export function FlyoverScreen() {
     activityType: loadedActivityType
   } = useLoadedFlyoverStream(route.params?.activityId, route.params?.coordinates);
 
-  const playback = useFlyoverPlayback(stream, { autoPlay: false, loop: false });
+  const playback = useFlyoverPlayback(stream, {
+    autoPlay: false,
+    loop: false,
+    includeTraveledCoordinates: renderMode !== '3d'
+  });
   const coordinates3D = useMemo(
     () => flyoverTrackTo3DCoordinates(playback.track.points),
     [playback.track.points]

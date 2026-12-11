@@ -63,6 +63,7 @@ interface ResolvedPlaybackOptions {
   defaultPitch?: number;
   minMovementMeters?: number;
   targetDurationSeconds: number;
+  includeTraveledCoordinates: boolean;
 }
 
 function resolvePlaybackOptions(options?: FlyoverPlaybackOptions): ResolvedPlaybackOptions {
@@ -76,7 +77,8 @@ function resolvePlaybackOptions(options?: FlyoverPlaybackOptions): ResolvedPlayb
     targetDurationSeconds: Math.max(
       1,
       options?.targetDurationSeconds ?? DEFAULT_TARGET_DURATION_SECONDS
-    )
+    ),
+    includeTraveledCoordinates: options?.includeTraveledCoordinates ?? true
   };
 }
 
@@ -97,7 +99,8 @@ export function useFlyoverPlayback(
     smoothingWindow,
     defaultPitch,
     minMovementMeters,
-    targetDurationSeconds
+    targetDurationSeconds,
+    includeTraveledCoordinates
   } = resolvePlaybackOptions(options);
 
   const track = useMemo(
@@ -162,8 +165,8 @@ export function useFlyoverPlayback(
   }, [track, totalDistanceMeters, progress, elapsedSeconds]);
 
   const traveledCoordinates = useMemo(
-    () => deriveTraveledCoordinates(track, currentPoint),
-    [track, currentPoint]
+    () => (includeTraveledCoordinates ? deriveTraveledCoordinates(track, currentPoint) : []),
+    [includeTraveledCoordinates, track, currentPoint]
   );
   const completedDistanceMeters = currentPoint ? currentPoint.distance : 0;
 

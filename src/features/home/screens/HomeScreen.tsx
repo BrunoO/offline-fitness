@@ -598,14 +598,19 @@ export function HomeScreen({ navigation }: Readonly<HomeScreenProps>): React.JSX
     };
   }, [selectedActivity]);
 
+  const hasHomeStreamRef = useRef<boolean>(false);
+  useEffect(() => {
+    hasHomeStreamRef.current = Boolean(homeScreenStream?.stream);
+  }, [homeScreenStream]);
+
   // Handle screen focus to refresh map if needed
   useFocusEffect(
     React.useCallback(() => {
       // Force map refresh when returning to the screen
-      if (homeScreenStream?.stream) {
+      if (hasHomeStreamRef.current) {
         setMapRefreshKey(prev => prev + 1);
       }
-    }, [homeScreenStream])
+    }, [])
   );
 
   // Re-read the backup stamp whenever the screen gains focus as a fallback when

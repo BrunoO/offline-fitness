@@ -293,13 +293,26 @@ export function BackupSection() {
     );
   };
 
+  const createThrottledProgress = (prefix: string) => {
+    let lastEmitMs = 0;
+    let lastPhase = '';
+    return (progress: SyncProgress) => {
+      const now = Date.now();
+      const phaseChanged = progress.phase !== lastPhase;
+      const isEdge = progress.done === 0 || progress.done >= progress.total;
+      if (phaseChanged || isEdge || now - lastEmitMs >= 150) {
+        lastEmitMs = now;
+        lastPhase = progress.phase;
+        setStatus(`${prefix}${progress.phase}: ${progress.done}/${progress.total}`);
+      }
+    };
+  };
+
   const handleSyncNow = async () => {
     setSyncing(true);
     setStatus('Starting backup…');
     try {
-      const onProgress = (progress: SyncProgress) => {
-        setStatus(`${progress.phase}: ${progress.done}/${progress.total}`);
-      };
+      const onProgress = createThrottledProgress('');
       const summary = await pushBackupNow(onProgress);
       setLastSync(summary.syncedAt);
       recordBackupSync(summary.syncedAt);
@@ -353,9 +366,7 @@ export function BackupSection() {
             setRestoring(true);
             setStatus('Starting restore…');
             try {
-              const onProgress = (progress: SyncProgress) => {
-                setStatus(`restore ${progress.phase}: ${progress.done}/${progress.total}`);
-              };
+              const onProgress = createThrottledProgress('restore ');
               const summary: RestoreSummary = await pullBackupNow(onProgress);
               await reloadActivitiesFromStorage();
               if (summary.errors.length > 0) {

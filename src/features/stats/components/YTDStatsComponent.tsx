@@ -47,17 +47,14 @@ const YTDStatsComponent: React.FC = () => {
     [showFullPreviousYear, comparisonYear, theme.primary, theme.chartComparison]
   );
 
-  const { activitiesMerged: processedActivities } = mergeActivities(
-    Array.from(
-      (() => {
-        const s = new Set<string>();
-        for (const a of globalActivities) if (a.type) s.add(a.type);
-        return s;
-      })()
-    ),
-    globalActivities,
-    mergeSimilarActivities
-  );
+  const processedActivities = useMemo(() => {
+    const types = new Set<string>();
+    for (const a of globalActivities) {
+      if (a.type) types.add(a.type);
+    }
+    return mergeActivities(Array.from(types), globalActivities, mergeSimilarActivities)
+      .activitiesMerged;
+  }, [globalActivities, mergeSimilarActivities]);
 
   const availableTypes = useMemo(() => {
     const s = new Set<string>();
@@ -73,10 +70,24 @@ const YTDStatsComponent: React.FC = () => {
     [processedActivities, selectedTypes]
   );
 
-  const ytdStats: YTDStats | null =
-    globalActivities.length === 0
-      ? null
-      : calculateYTDStats(filteredActivities, comparisonYear, showFullPreviousYear, useElapsedTime);
+  const ytdStats: YTDStats | null = useMemo(
+    () =>
+      globalActivities.length === 0
+        ? null
+        : calculateYTDStats(
+            filteredActivities,
+            comparisonYear,
+            showFullPreviousYear,
+            useElapsedTime
+          ),
+    [
+      globalActivities.length,
+      filteredActivities,
+      comparisonYear,
+      showFullPreviousYear,
+      useElapsedTime
+    ]
+  );
 
   if (!ytdStats) {
     return (

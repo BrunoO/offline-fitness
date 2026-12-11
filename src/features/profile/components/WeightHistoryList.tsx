@@ -1,7 +1,7 @@
 import { ResolvedTheme } from '@/theme';
 import { Ionicons } from '@expo/vector-icons';
 import React, { JSX, useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WeightEntry } from '../services/profileStorage';
 
 interface WeightHistoryListProps {
@@ -25,6 +25,8 @@ function calculateDelta(
   return { text: '0.0 kg', status: 'neutral' };
 }
 
+const weightKeyExtractor = (item: WeightEntry): string => item.date;
+
 export function WeightHistoryList({
   entries,
   theme,
@@ -33,64 +35,71 @@ export function WeightHistoryList({
 }: Readonly<WeightHistoryListProps>): JSX.Element {
   const styles = useMemo(() => createStyles(theme), [theme]);
 
+  const renderEntry = ({ item: entry, index }: { item: WeightEntry; index: number }) => {
+    const nextEntry = entries[index + 1];
+    let deltaInfo: { text: string; status: 'increase' | 'decrease' | 'neutral' } | null = null;
+    if (nextEntry !== undefined) {
+      deltaInfo = calculateDelta(entry.weightKg, nextEntry.weightKg);
+    }
+
+    let deltaColor = theme.textMuted;
+    if (deltaInfo?.status === 'increase') {
+      deltaColor = theme.danger;
+    } else if (deltaInfo?.status === 'decrease') {
+      deltaColor = theme.success;
+    }
+
+    return (
+      <View style={styles.entryRow}>
+        {/* Main content button triggers edit */}
+        <Pressable
+          style={styles.entryMainButton}
+          onPress={() => onEdit(entry)}
+          accessibilityRole="button"
+          accessibilityLabel={`Edit weight entry for ${entry.date}`}
+        >
+          <View style={styles.entryLeftCol}>
+            <Text style={styles.entryDate}>{entry.date}</Text>
+            <View style={styles.weightLine}>
+              <Text style={styles.entryWeight}>{entry.weightKg.toFixed(1)} kg</Text>
+              {deltaInfo !== null ? (
+                <View style={styles.deltaBadge}>
+                  <Text style={[styles.deltaText, { color: deltaColor }]}>{deltaInfo.text}</Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+          <Ionicons name="pencil" size={16} color={theme.textMuted} style={styles.editIcon} />
+        </Pressable>
+
+        {/* Separate delete action button (not nested) */}
+        <Pressable
+          onPress={() => onDelete(entry.date)}
+          accessibilityRole="button"
+          accessibilityLabel={`Delete entry ${entry.date}`}
+          hitSlop={8}
+          style={styles.deleteButton}
+        >
+          <Ionicons name="trash-outline" size={20} color={theme.danger} />
+        </Pressable>
+      </View>
+    );
+  };
+
   return (
     <View style={styles.entriesContainer}>
       <Text style={styles.entriesSubtitle}>Tap an entry to edit</Text>
-      <ScrollView style={styles.entriesList} showsVerticalScrollIndicator nestedScrollEnabled>
-        {entries.map((entry, index) => {
-          const nextEntry = entries[index + 1];
-          let deltaInfo: { text: string; status: 'increase' | 'decrease' | 'neutral' } | null =
-            null;
-          if (nextEntry !== undefined) {
-            deltaInfo = calculateDelta(entry.weightKg, nextEntry.weightKg);
-          }
-
-          let deltaColor = theme.textMuted;
-          if (deltaInfo?.status === 'increase') {
-            deltaColor = theme.danger;
-          } else if (deltaInfo?.status === 'decrease') {
-            deltaColor = theme.success;
-          }
-
-          return (
-            <View key={entry.date} style={styles.entryRow}>
-              {/* Main content button triggers edit */}
-              <Pressable
-                style={styles.entryMainButton}
-                onPress={() => onEdit(entry)}
-                accessibilityRole="button"
-                accessibilityLabel={`Edit weight entry for ${entry.date}`}
-              >
-                <View style={styles.entryLeftCol}>
-                  <Text style={styles.entryDate}>{entry.date}</Text>
-                  <View style={styles.weightLine}>
-                    <Text style={styles.entryWeight}>{entry.weightKg.toFixed(1)} kg</Text>
-                    {deltaInfo !== null ? (
-                      <View style={styles.deltaBadge}>
-                        <Text style={[styles.deltaText, { color: deltaColor }]}>
-                          {deltaInfo.text}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-                <Ionicons name="pencil" size={16} color={theme.textMuted} style={styles.editIcon} />
-              </Pressable>
-
-              {/* Separate delete action button (not nested) */}
-              <Pressable
-                onPress={() => onDelete(entry.date)}
-                accessibilityRole="button"
-                accessibilityLabel={`Delete entry ${entry.date}`}
-                hitSlop={8}
-                style={styles.deleteButton}
-              >
-                <Ionicons name="trash-outline" size={20} color={theme.danger} />
-              </Pressable>
-            </View>
-          );
-        })}
-      </ScrollView>
+      <FlatList
+        data={entries}
+        keyExtractor={weightKeyExtractor}
+        renderItem={renderEntry}
+        style={styles.entriesList}
+        showsVerticalScrollIndicator
+        nestedScrollEnabled
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
+        windowSize={5}
+      />
     </View>
   );
 }

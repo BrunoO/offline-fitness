@@ -111,6 +111,9 @@ class Logger {
       date: now
     };
     this.logs.push(entry);
+    if (this.logs.length > 500) {
+      this.logs.shift();
+    }
 
     if (this.sink !== null) {
       try {
