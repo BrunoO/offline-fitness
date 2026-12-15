@@ -346,6 +346,7 @@ class GoogleMap3DContainer(
         }
         if (destroySharedView) {
           view.onDestroy()
+          clearChildViews(view)
           if (sharedMap3DView === view) {
             sharedMap3DView = null
             sharedGoogleMap3D = null
@@ -1008,14 +1009,19 @@ class GoogleMap3DContainer(
     }
   }
 
-  private fun clearMilestoneMarkers() {
+  private fun removeMarkerSafely(marker: Marker?, label: String) {
+    if (marker == null) return
     try {
-      startMarker?.remove()
-      summitMarker?.remove()
-      finishMarker?.remove()
+      marker.remove()
     } catch (e: Exception) {
-      Log.w(TAG, "Error removing milestone markers", e)
+      Log.w(TAG, "Error removing $label marker", e)
     }
+  }
+
+  private fun clearMilestoneMarkers() {
+    removeMarkerSafely(startMarker, "start")
+    removeMarkerSafely(summitMarker, "summit")
+    removeMarkerSafely(finishMarker, "finish")
     startMarker = null
     summitMarker = null
     finishMarker = null
@@ -1048,7 +1054,7 @@ class GoogleMap3DContainer(
         )
       }
     } else if (summitMarker != null) {
-      summitMarker?.remove()
+      removeMarkerSafely(summitMarker, "summit")
       summitMarker = null
     }
 
@@ -1062,7 +1068,7 @@ class GoogleMap3DContainer(
         )
       }
     } else if (finishMarker != null) {
-      finishMarker?.remove()
+      removeMarkerSafely(finishMarker, "finish")
       finishMarker = null
     }
   }
@@ -1499,7 +1505,7 @@ class GoogleMap3DContainer(
       if (viewActivity != null && currentActivity != null && viewActivity !== currentActivity) {
         return false
       }
-      if (currentActivity != null && sharedHostActivity != null && viewActivity == null) {
+      if (sharedHostActivity != null && viewActivity == null) {
         return false
       }
       return true
@@ -1521,10 +1527,21 @@ class GoogleMap3DContainer(
           }
           detachFromParent(view)
           view.onDestroy()
+          clearChildViews(view)
         } catch (e: Exception) {
           Log.w(TAG, "Error disposing stale shared Map3DView", e)
         }
       }
+    }
+
+    private fun clearChildViews(viewGroup: ViewGroup) {
+      for (i in 0 until viewGroup.childCount) {
+        val child = viewGroup.getChildAt(i)
+        child.clearAnimation()
+        viewGroup.endViewTransition(child)
+      }
+      viewGroup.removeAllViews()
+      viewGroup.clearDisappearingChildren()
     }
 
     private fun detachFromParent(view: android.view.View) {
