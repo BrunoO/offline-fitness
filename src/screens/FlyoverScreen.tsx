@@ -903,5 +903,3 @@ export function FlyoverScreen() {
     </View>
   );
 }
-
-export default FlyoverScreen;

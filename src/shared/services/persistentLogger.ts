@@ -61,7 +61,7 @@ const textEncoder = new TextEncoder();
  * Appends a single log entry to `<files>/diagnostics/js-log.jsonl`, rotating to
  * `js-log.prev.jsonl` when the current file exceeds 256 KB.
  */
-export function persistLogEntry(entry: LogEntry): void {
+function persistLogEntry(entry: LogEntry): void {
   try {
     const dir = ensureDiagnosticsDir();
     const currentFile = new File(dir, CURRENT_LOG_FILE);

@@ -9,10 +9,10 @@ import {
   VictoryScatter,
   VictoryZoomContainer
 } from 'victory-native';
-import type { DomainTuple } from 'victory-core';
 import { WeightEntry } from '../services/profileStorage';
 
 type TimeRangeOption = '1M' | '3M' | '6M' | '1Y' | 'ALL';
+type DomainTuple = [number, number] | [Date, Date];
 
 interface WeightPoint {
   x: number;

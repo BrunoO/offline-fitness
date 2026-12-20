@@ -183,7 +183,7 @@ function wrapSeries<T>(data: T, count: number): EncodableStreamSeries<T> {
   };
 }
 
-export function getStreamTotalPoints(rawStream: StreamSet): number {
+function getStreamTotalPoints(rawStream: StreamSet): number {
   if (rawStream.time?.data) return rawStream.time.data.length;
   if (rawStream.latlng?.data) return rawStream.latlng.data.length;
   if (rawStream.heartrate?.data) return rawStream.heartrate.data.length;

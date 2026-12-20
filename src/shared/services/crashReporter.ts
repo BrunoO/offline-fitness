@@ -36,7 +36,7 @@ let globalHandlerInstalled = false;
  * Lazy directory accessor — never construct `new Directory(...)` at module load
  * time so importing the shared barrel remains harmless (ONT-ARCH).
  */
-export function getCrashesDirectory(): Directory {
+function getCrashesDirectory(): Directory {
   cachedCrashesDir ??= new Directory(Paths.document, DIAGNOSTICS_DIR_NAME, CRASHES_DIR_NAME);
   return cachedCrashesDir;
 }

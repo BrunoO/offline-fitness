@@ -2,7 +2,7 @@ import type { Profile } from './gpsTracker';
 import { PROFILE_FILTER_OPTIONS } from './profiles';
 
 export const SLOPE_WINDOW_METERS = 45;
-export const SLOPE_WINDOW_MS = 60_000;
+const SLOPE_WINDOW_MS = 60_000;
 export const SLOPE_MIN_DISTANCE_M = 10;
 export const SLOPE_DEADBAND_BARO_M = 0.4;
 export const SLOPE_DEADBAND_GPS_M = 1;

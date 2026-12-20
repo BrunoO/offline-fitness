@@ -30,7 +30,7 @@ export async function saveLowResourceRecordingMode(enabled: boolean): Promise<vo
   }
 }
 
-export async function detectLowResourceDevice(): Promise<boolean> {
+async function detectLowResourceDevice(): Promise<boolean> {
   if (Platform.OS === 'android' && Number(Platform.Version) <= LOW_RESOURCE_MAX_SDK_INT) {
     return true;
   }

@@ -7,7 +7,7 @@ import { Activity, isNoGpsActivity } from '@/shared';
  * Extracted from `DetailsScreen` to keep the screen below its complexity
  * budget and make the filtering pipeline independently testable.
  */
-export function filterActivitiesList(
+function filterActivitiesList(
   sortedActivities: Activity[],
   query: string,
   selectedTypes: Set<string>,

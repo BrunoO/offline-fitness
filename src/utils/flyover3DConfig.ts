@@ -12,7 +12,7 @@ export interface Flyover3DCameraPresetSpec {
   rangeScale: number;
 }
 
-export const FLYOVER_3D_PRESETS: Record<Flyover3DCameraPreset, Flyover3DCameraPresetSpec> = {
+const FLYOVER_3D_PRESETS: Record<Flyover3DCameraPreset, Flyover3DCameraPresetSpec> = {
   drone: {
     id: 'drone',
     label: 'Drone',

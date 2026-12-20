@@ -169,5 +169,3 @@ export function GoogleMap3DFlyover({
     </View>
   );
 }
-
-export default GoogleMap3DFlyover;

@@ -3,7 +3,7 @@ import { Activity, ActivityStream, LatLng } from '../types/types';
 import { simpleLogger } from './SimpleLogger';
 
 /** Half-width of the corridor around a track, in metres. */
-export const CORRIDOR_RADIUS_M = 25;
+const CORRIDOR_RADIUS_M = 25;
 /** Target spacing of resampled points along a track, in metres. */
 const RESAMPLE_STEP_M = 10;
 /** Upper bound on resampled points per track; the step grows for longer tracks. */

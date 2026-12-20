@@ -1,4 +1,4 @@
-const { withGradleProperties, AndroidConfig } = require('@expo/config-plugins');
+const { withGradleProperties, AndroidConfig } = require('expo/config-plugins');
 
 /**
  * Expo Config Plugin to ensure optimal Gradle build properties persist

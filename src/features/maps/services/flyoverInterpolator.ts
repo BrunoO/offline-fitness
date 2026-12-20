@@ -14,7 +14,7 @@ const DEFAULT_FALLBACK_SPEED_MPS = 5.0;
  * least MIN_TRACK_POINT_SPACING_METERS from the last kept point (keep-first). Matches the
  * native FlyoverMath.parseTrackPoints dedup so "progress %" maps to the same place on both sides.
  */
-export function selectTrackPointIndices(coords: readonly LatLng[]): number[] {
+function selectTrackPointIndices(coords: readonly LatLng[]): number[] {
   const keep: number[] = [];
   let lastKept: LatLng | null = null;
   for (let i = 0; i < coords.length; i++) {
@@ -50,7 +50,7 @@ const MAX_PROGRESS = 1;
  * Keep-first minimum spacing in meters. Mirrors FlyoverMath.MIN_TRACK_POINT_SPACING_METERS
  * on Android so the JS track and the native 3D camera share one vertex set and total distance.
  */
-export const MIN_TRACK_POINT_SPACING_METERS = 0.5;
+const MIN_TRACK_POINT_SPACING_METERS = 0.5;
 
 /**
  * Calculates orthodromic distance in meters between two coordinates via Haversine formula.

@@ -4,7 +4,8 @@
     "App.tsx",
     "src/features/*/index.ts",
     "src/theme/index.ts",
-    "src/shared/index.ts"
+    "src/shared/index.ts",
+    "scripts/analyze-altitude-backups.mjs"
   ],
   "ignoreDependencies": [
     "@react-native/assets-registry",
@@ -23,5 +24,6 @@
   ],
   "rules": {
     "types": "off"
-  }
+  },
+  "ignoreExportsUsedInFile": true
 }

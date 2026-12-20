@@ -5,11 +5,11 @@ import { computeElevationHysteresisGain } from './activityTrimmer';
 export const IGN_ELEVATION_ENDPOINT =
   'https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json';
 export const IGN_RESOURCE = 'ign_rge_alti_wld';
-export const IGN_BATCH_SIZE = 500;
-export const IGN_NODATA_THRESHOLD = -9999;
-export const IGN_SAMPLE_SPACING_M = 20;
-export const IGN_RATE_LIMIT_DELAY_MS = 220;
-export const IGN_REQUEST_TIMEOUT_MS = 15_000;
+const IGN_BATCH_SIZE = 500;
+const IGN_NODATA_THRESHOLD = -9999;
+const IGN_SAMPLE_SPACING_M = 20;
+const IGN_RATE_LIMIT_DELAY_MS = 220;
+const IGN_REQUEST_TIMEOUT_MS = 15_000;
 
 const EARTH_RADIUS_M = 6_371_000;
 
@@ -231,7 +231,7 @@ function parseIgnResponse(payload: unknown, expectedCount: number): (number | nu
   });
 }
 
-export async function fetchIgnElevationBatch(
+async function fetchIgnElevationBatch(
   points: readonly [number, number][],
   fetchFn: typeof fetch = fetch
 ): Promise<(number | null)[]> {
