@@ -275,7 +275,16 @@ const loadOneActivityStream = async (
     if (!activity.bounding_box && compressedStream.coordinates.length > 0) {
       activity.bounding_box = calculateBoundingBox(compressedStream.coordinates);
       if (activity.bounding_box) {
-        await storeActivity(activity); // NOSONAR - sequential persistence avoids storage bridge congestion
+        try {
+          await storeActivity(activity); // NOSONAR - sequential persistence avoids storage bridge congestion
+        } catch (saveError) {
+          // Bounding-box backfill is housekeeping; a failed write must not discard the
+          // successfully read stream (it sits inside the same try as the disk read).
+          simpleLogger.error(
+            `Could not save backfilled bounding box for activity ${activity.id}:`,
+            saveError
+          );
+        }
       }
     }
     return { activity, streamSet: compressedStream };
@@ -464,9 +473,17 @@ export const correctSwimElevationGain = async () => {
   for (const activity of allActivities) {
     if (activity.type === 'Swim' && activity.total_elevation_gain !== 0) {
       activity.total_elevation_gain = 0;
-      // eslint-disable-next-line no-await-in-loop -- sequential update avoids storage bridge congestion
-      await storeActivity(activity); // NOSONAR - sequential update avoids storage bridge congestion
-      updatedCount++;
+      try {
+        // eslint-disable-next-line no-await-in-loop -- sequential update avoids storage bridge congestion
+        await storeActivity(activity); // NOSONAR - sequential update avoids storage bridge congestion
+        updatedCount++;
+      } catch (saveError) {
+        // One failed save must not abort the swim-elevation sweep for remaining activities.
+        simpleLogger.error(
+          `Could not save corrected elevation for Swim activity ${activity.id}:`,
+          saveError
+        );
+      }
     }
   }
 

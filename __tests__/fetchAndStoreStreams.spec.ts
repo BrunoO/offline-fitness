@@ -203,6 +203,36 @@ describe('fetchAndStoreStreams', () => {
       expect(result[0].activity.id).toBe('1');
       expect(result[0].streamSet).toBeDefined();
     });
+
+    it('keeps the loaded stream when the bounding-box backfill save fails', async () => {
+      const mockStream: StreamSet = {
+        latlng: {
+          data: [
+            [1, 1],
+            [1.001, 1.001]
+          ],
+          original_size: 2,
+          resolution: 'low',
+          series_type: 'distance'
+        }
+      } as StreamSet;
+      const file = new FileSystem.File(streamsFolder, '9.json');
+      file.writeSync(JSON.stringify(mockStream), { encoding: 'utf8' });
+      const activityWithoutBox = { id: '9', name: 'A9' } as Activity;
+      const storage = jest.requireActual<typeof import('@/shared/services/storage')>(
+        '@/shared/services/storage'
+      );
+      const saveSpy = jest
+        .spyOn(storage, 'storeActivity')
+        .mockRejectedValueOnce(new Error('disk full'));
+
+      const result = await getActivityStreams([activityWithoutBox]);
+
+      expect(saveSpy).toHaveBeenCalled();
+      expect(result).toHaveLength(1);
+      expect(result[0].streamSet.coordinates.length).toBeGreaterThan(0);
+      saveSpy.mockRestore();
+    });
   });
   describe('loadRawStreamForActivity', () => {
     const streamsFolder = new FileSystem.Directory(
