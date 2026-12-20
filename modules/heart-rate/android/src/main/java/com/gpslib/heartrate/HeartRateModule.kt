@@ -170,21 +170,25 @@ class HeartRateModule : Module() {
   private val gattCallback = object : BluetoothGattCallback() {
     override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
       val id = gatt.device.address
+      if (this@HeartRateModule.gatt !== gatt) {
+        // Late callback from a connection that has since been replaced/closed:
+        // close the stale handle without touching the active connection state.
+        try { gatt.close() } catch (_: Exception) {}
+        return
+      }
       if (newState == BluetoothProfile.STATE_CONNECTED) {
         connectedDeviceId = id
-        this@HeartRateModule.gatt = gatt
         sendEvent("onConnectionStateChanged", mapOf("deviceId" to id, "state" to "connected"))
         gatt.discoverServices()
       } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-        if (this@HeartRateModule.gatt === gatt) {
-          connectedDeviceId = null
-          this@HeartRateModule.gatt = null
-          sendEvent("onConnectionStateChanged", mapOf("deviceId" to id, "state" to "disconnected"))
-        }
+        connectedDeviceId = null
+        this@HeartRateModule.gatt = null
+        sendEvent("onConnectionStateChanged", mapOf("deviceId" to id, "state" to "disconnected"))
         try { gatt.close() } catch (_: Exception) {}
       }
     }
     override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+      if (this@HeartRateModule.gatt !== gatt) return
       val service = gatt.getService(hrServiceUuid) ?: return
       val characteristic = service.getCharacteristic(hrMeasurementUuid) ?: return
       gatt.setCharacteristicNotification(characteristic, true)
@@ -201,11 +205,13 @@ class HeartRateModule : Module() {
       }
     }
     override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+      if (this@HeartRateModule.gatt !== gatt) return
       if (descriptor.uuid == cccdUuid) {
         readBatteryLevel(gatt)
       }
     }
     override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+      if (this@HeartRateModule.gatt !== gatt) return
       if (characteristic.uuid != hrMeasurementUuid) return
       // Notifications arrive on a binder thread, so an exception here would take
       // the whole app down. A malformed or truncated frame from a non-conforming
@@ -218,6 +224,7 @@ class HeartRateModule : Module() {
     }
 
     override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+      if (this@HeartRateModule.gatt !== gatt) return
       if (status != BluetoothGatt.GATT_SUCCESS) return
       if (characteristic.uuid == batteryLevelUuid) {
         val level = characteristic.value?.firstOrNull()?.toInt()?.and(0xFF)

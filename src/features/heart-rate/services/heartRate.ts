@@ -127,6 +127,11 @@ class HeartRateService {
       this.emit();
     });
     this.sampleUnsub = heartRateEvents.addHeartRateListener((e: HeartRateSampleEvent) => {
+      // Ignore samples arriving from a previous strap whose GATT callback raced the
+      // switch to a new connection.
+      if (this.state.connectedDevice && e.deviceId !== this.state.connectedDevice.id) {
+        return;
+      }
       // `contact === false` means the sensor itself reports no skin contact;
       // 0 bpm is what some straps send while idle. Neither is a reading, and
       // neither is a valid value to plot or persist.

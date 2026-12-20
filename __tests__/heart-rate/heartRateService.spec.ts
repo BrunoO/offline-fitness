@@ -135,6 +135,16 @@ describe('heartRateService', () => {
     expect(state.liveRrMs).toEqual([830]);
   });
 
+  it('ignores heart-rate samples from a different (stale) device id', async () => {
+    await heartRateService.connect('A', 'Polar H10');
+    emit('onConnectionStateChanged', { deviceId: 'A', state: 'connected' });
+    emit('onHeartRate', { deviceId: 'A', hr: 72, rrMs: [830], contact: true, receivedAt: 1000 });
+    expect(heartRateService.getState().liveHr).toBe(72);
+
+    emit('onHeartRate', { deviceId: 'B', hr: 190, rrMs: [], contact: true, receivedAt: 1100 });
+    expect(heartRateService.getState().liveHr).toBe(72);
+  });
+
   it('disconnect clears live state without wiping persisted device from storage', async () => {
     await heartRateService.connect('A', 'Polar H10');
     jest.clearAllMocks();
