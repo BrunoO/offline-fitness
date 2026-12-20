@@ -120,7 +120,12 @@ export function useFlyoverPlayback(
     [stream, smoothingWindow, defaultPitch, minMovementMeters]
   );
 
-  const [isPlaying, setIsPlaying] = useState(autoPlay && track.totalDuration > 0);
+  const totalDurationSeconds = track.totalDuration;
+  const totalDistanceMeters = track.totalDistance;
+  // A track with identical timestamps still has a distance to warp through.
+  const hasPlayableTrack = totalDurationSeconds > 0 || totalDistanceMeters > 0;
+
+  const [isPlaying, setIsPlaying] = useState(autoPlay && hasPlayableTrack);
   const [progress, setProgress] = useState(PROGRESS_START);
   const [traveledProgress, setTraveledProgress] = useState(PROGRESS_START);
   const [speedMultiplier, setSpeedMultiplier] = useState(
@@ -132,7 +137,7 @@ export function useFlyoverPlayback(
     setPrevStream(stream);
     setProgress(PROGRESS_START);
     setTraveledProgress(PROGRESS_START);
-    setIsPlaying(autoPlay && track.totalDuration > 0);
+    setIsPlaying(autoPlay && hasPlayableTrack);
   }
 
   const animFrameIdRef = useRef<number | null>(null);
@@ -159,9 +164,6 @@ export function useFlyoverPlayback(
   useEffect(() => {
     targetDurationRef.current = targetDurationSeconds;
   }, [targetDurationSeconds]);
-
-  const totalDurationSeconds = track.totalDuration;
-  const totalDistanceMeters = track.totalDistance;
 
   const currentPoint = useMemo(() => {
     if (track.points.length === 0) {
@@ -197,21 +199,21 @@ export function useFlyoverPlayback(
   const completedDistanceMeters = currentPoint ? currentPoint.distance : 0;
 
   const play = useCallback(() => {
-    if (track.totalDuration <= 0) return;
+    if (!hasPlayableTrack) return;
     if (progressRef.current >= PROGRESS_END) {
       progressRef.current = PROGRESS_START;
       setProgress(PROGRESS_START);
       setTraveledProgress(PROGRESS_START);
     }
     setIsPlaying(true);
-  }, [track.totalDuration]);
+  }, [hasPlayableTrack]);
 
   const pause = useCallback(() => {
     setIsPlaying(false);
   }, []);
 
   const togglePlay = useCallback(() => {
-    if (track.totalDuration <= 0) return;
+    if (!hasPlayableTrack) return;
     if (isPlaying) {
       setIsPlaying(false);
     } else {
@@ -222,7 +224,7 @@ export function useFlyoverPlayback(
       }
       setIsPlaying(true);
     }
-  }, [isPlaying, track.totalDuration]);
+  }, [isPlaying, hasPlayableTrack]);
 
   const seekTo = useCallback(
     (targetProgress: number) => {
@@ -272,14 +274,14 @@ export function useFlyoverPlayback(
     progressRef.current = PROGRESS_START;
     setProgress(PROGRESS_START);
     setTraveledProgress(PROGRESS_START);
-    if (track.totalDuration > 0) {
+    if (hasPlayableTrack) {
       setIsPlaying(true);
     }
-  }, [track.totalDuration]);
+  }, [hasPlayableTrack]);
 
   // Frame ticker
   useEffect(() => {
-    if (!isPlaying || totalDurationSeconds <= 0) {
+    if (!isPlaying || !hasPlayableTrack) {
       lastTimestampRef.current = null;
       if (animFrameIdRef.current !== null) {
         cancelAnimationFrame(animFrameIdRef.current);
@@ -338,7 +340,7 @@ export function useFlyoverPlayback(
       }
       lastTimestampRef.current = null;
     };
-  }, [isPlaying, totalDurationSeconds, loop, stream, includeTraveledCoordinates]);
+  }, [isPlaying, hasPlayableTrack, loop, stream, includeTraveledCoordinates]);
 
   return {
     track,

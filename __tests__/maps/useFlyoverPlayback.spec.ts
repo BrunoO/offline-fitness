@@ -253,6 +253,34 @@ describe('useFlyoverPlayback', () => {
     expect(result.current.traveledCoordinates).not.toBe(firstBreadcrumb);
   });
 
+  it('plays distance-bearing tracks whose recorded timestamps are identical', () => {
+    const zeroDurationStream: ActivityStream = {
+      coordinates: [
+        { latitude: 45.0, longitude: 5.0 },
+        { latitude: 45.001, longitude: 5.0 }
+      ],
+      altitude: [100, 100],
+      time: [0, 0]
+    };
+
+    const { result } = renderHook(() => useFlyoverPlayback(zeroDurationStream));
+    expect(result.current.totalDurationSeconds).toBe(0);
+    expect(result.current.totalDistanceMeters).toBeGreaterThan(0);
+
+    act(() => {
+      result.current.play();
+    });
+    expect(result.current.isPlaying).toBe(true);
+
+    act(() => {
+      triggerNextFrame(1000);
+    });
+    act(() => {
+      triggerNextFrame(1200);
+    });
+    expect(result.current.progress).toBeGreaterThan(0);
+  });
+
   it('expands traveledCoordinates as playback progresses', () => {
     const { result } = renderHook(() => useFlyoverPlayback(sampleStream));
 
