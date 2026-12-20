@@ -130,6 +130,8 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Flyover header title removal**: the crowded 3D header row no longer renders the activity title (previously squeezed to `W...` next to five controls). The close button keeps the activity name in its accessibility label (`Close flyover: <title>`) and the bar exposes the header role; new `FlyoverHeader` tests assert the title text is gone and the labels/controls remain.
+
 - **Flyover & app review fix pass (2026-12-20)** — implemented the follow-ups from the code/device audit:
   - **3D flyover correctness/perf**: JS track preprocessing now matches native (finite lat/lon + keep-first 0.5 m dedup) so HUD and camera share one vertex set/distance; relief heuristic uses canonical 1.5 m hysteresis deadband (no phantom gain on noisy flat tracks); elapsed time/HUD and `seekToTime` use recorded point time; 3D scrubs coalesce to one native seek on release with progress-echo suppression and pre-ready pending-seek replacement; stable playback callbacks stop 15 Hz handler/native-prop churn; route-params stream filters non-finite points and stops fabricating index-time; stream loading de-dupes by activity id and waits for cold-start activity list; keep-awake late-resolve race fixed; 3D error fallback resumes 2.5D playback and resets its latch per activity; distance-bearing zero-duration tracks can play.
   - **2.5D flyover perf**: force-camera effect no longer depends on a per-frame callback (throttle no longer bypassed after scrub/mode change); traveled polyline uses precomputed coordinates, binary-searched prefix, and 250 ms updating during playback.

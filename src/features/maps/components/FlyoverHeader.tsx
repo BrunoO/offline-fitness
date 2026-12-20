@@ -61,12 +61,6 @@ const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number) =>
       gap: 10,
       flex: 1
     },
-    headerTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: theme.textStrong,
-      flexShrink: 1
-    },
     headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -134,19 +128,18 @@ export default function FlyoverHeader({
   const renderModeLabel = is3D ? '3D' : '2.5D';
 
   return (
-    <View style={styles.headerBar}>
+    <View style={styles.headerBar} accessibilityRole="header">
       <View style={styles.headerLeft}>
         <TouchableOpacity
           style={styles.iconButton}
           onPress={onClose}
           accessibilityRole="button"
-          accessibilityLabel="Close flyover"
+          // The activity title is no longer shown in the crowded 3D action row; keep it
+          // announced for screen readers via the close control.
+          accessibilityLabel={title ? `Close flyover: ${title}` : 'Close flyover'}
         >
           <Ionicons name="close" size={22} color={theme.textStrong} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {title}
-        </Text>
       </View>
 
       <View style={styles.headerActions}>
