@@ -43,11 +43,6 @@ data class TrackPoint(
   val altitude: Double
 )
 
-private data class SampledTrackPoint(
-  val point: TrackPoint,
-  val segmentIndex: Int
-)
-
 /** Fully prepared track geometry produced on the parse worker for main-thread install. */
 private class PreparedTrack(
   val parsed: ParsedTrack,
@@ -150,6 +145,7 @@ class GoogleMap3DContainer(
   private val aheadSample = TrackSample()
   private val cameraCenterScratch = DoubleArray(2)
   private val reactiveTargetsScratch = MutableCameraReactiveTargets()
+  private val rawChunkScratch = ArrayList<LatLngAltitude>()
 
   // Initial regional-to-start eased dive & finish orbit state
   private var isInitialGliding: Boolean = false
@@ -789,7 +785,8 @@ class GoogleMap3DContainer(
     hasSmoothedHeading = true
     customAltitudeMode = currentCamera.altitudeMode
     currentCamera.center?.let { center ->
-      val routeAnchor = sampleTrackAtDistance(currentDistanceMeters).point
+      val routeSample = sampleTrackAtDistance(currentDistanceMeters)
+      val routeAnchor = TrackPoint(routeSample.latitude, routeSample.longitude, routeSample.altitude)
       customCameraPanOffset = FlyoverMath.computeCameraPanOffset(
         routeAnchor = routeAnchor,
         cameraLatitude = center.latitude,
@@ -1006,7 +1003,9 @@ class GoogleMap3DContainer(
   /** Merges the small recent chunks into one polyline so the native object count stays bounded. */
   private fun consolidateRecentChunksIfNeeded(map: GoogleMap3D) {
     if (recentChunkPolylines.size < CHUNKS_PER_CONSOLIDATION) return
-    val merged = sanitizePolylinePath(recentChunkPath)
+    // recentChunkPath is already sanitized chunk-by-chunk (each chunk is sanitized and its
+    // duplicate leading vertex is skipped when appended), so only copy it for the SDK path.
+    val merged = ArrayList(recentChunkPath)
     if (merged.size < 2) return
     val consolidated = try {
       map.addPolyline(buildPolylineOptions(merged))
@@ -1044,7 +1043,7 @@ class GoogleMap3DContainer(
 
   private fun rebuildTraveledPolylineAtDistance(
     distanceMeters: Double,
-    preSampled: SampledTrackPoint? = null
+    preSampled: TrackSample? = null
   ) {
     val map = googleMap3D ?: return
     clearTraveledPolylines()
@@ -1074,7 +1073,7 @@ class GoogleMap3DContainer(
   }
 
   private fun buildSanitizedTraveledPath(
-    sampled: SampledTrackPoint,
+    sampled: TrackSample,
     reachedEnd: Boolean
   ): List<LatLngAltitude> {
     if (sanitizedFullTrackLatLng.isEmpty()) {
@@ -1091,7 +1090,10 @@ class GoogleMap3DContainer(
     }
     val path = ArrayList<LatLngAltitude>(prefixCount + 1)
     path.addAll(sanitizedFullTrackLatLng.subList(0, prefixCount))
-    appendSanitizedVertex(path, polylineVertex(sampled.point))
+    appendSanitizedVertex(
+      path,
+      LatLngAltitude(sampled.latitude, sampled.longitude, 0.0)
+    )
     return path
   }
 
@@ -1104,9 +1106,11 @@ class GoogleMap3DContainer(
     }
     val last = path.lastOrNull()
     if (last == null ||
-      haversineMeters(
-        TrackPoint(last.latitude, last.longitude, 0.0),
-        TrackPoint(candidate.latitude, candidate.longitude, 0.0)
+      FlyoverMath.haversineMeters(
+        last.latitude,
+        last.longitude,
+        candidate.latitude,
+        candidate.longitude
       ) >= FlyoverMath.MIN_POLYLINE_VERTEX_SPACING_METERS
     ) {
       path.add(candidate)
@@ -1115,7 +1119,7 @@ class GoogleMap3DContainer(
 
   private fun appendTraveledPolylineTo(
     distanceMeters: Double,
-    sampled: SampledTrackPoint
+    sampled: TrackSample
   ) {
     val map = googleMap3D ?: return
     if (fullTrackLatLng.size < 2 || trackDistances.size != fullTrackLatLng.size) {
@@ -1135,7 +1139,9 @@ class GoogleMap3DContainer(
 
     // Append-only incremental chunk with strict vertex deduplication: Maps3DDynamite's C++
     // tessellator aborts with bad_optional_access on zero-length/duplicate consecutive vertices.
-    val rawChunk = ArrayList<LatLngAltitude>(max(2, sampled.segmentIndex - drawnUpToSegmentIndex + 2))
+    // Reuse the raw assembly buffer across chunks; only the sanitized list handed to the SDK is new.
+    val rawChunk = rawChunkScratch
+    rawChunk.clear()
     rawChunk.add(lastDrawnLatLng!!)
     val nextVertexStart = drawnUpToSegmentIndex + 1
     val nextVertexEnd = min(sampled.segmentIndex, fullTrackLatLng.lastIndex)
@@ -1145,7 +1151,7 @@ class GoogleMap3DContainer(
     val tip = if (reachedEnd) {
       fullTrackLatLng.last()
     } else {
-      polylineVertex(sampled.point)
+      LatLngAltitude(sampled.latitude, sampled.longitude, 0.0)
     }
     rawChunk.add(tip)
 
@@ -1191,20 +1197,20 @@ class GoogleMap3DContainer(
     } else {
       computeTargetHeading(
         currentDistanceMeters,
-        sampled.point.latitude,
-        sampled.point.longitude
+        sampled.latitude,
+        sampled.longitude
       )
     }
     if (!preserveCustomHeading) {
       smoothedHeadingDegrees = heading
       hasSmoothedHeading = true
     }
-    renderedCenterAltitude = sampled.point.altitude
+    renderedCenterAltitude = sampled.altitude
     try {
       map.setCamera(
         buildCamera(
-          sampled.point.latitude,
-          sampled.point.longitude,
+          sampled.latitude,
+          sampled.longitude,
           heading,
           renderedTilt,
           renderedRange
@@ -1222,13 +1228,13 @@ class GoogleMap3DContainer(
     val sampled = sampleTrackAtDistance(currentDistanceMeters)
     val heading = computeTargetHeading(
       currentDistanceMeters,
-      sampled.point.latitude,
-      sampled.point.longitude
+      sampled.latitude,
+      sampled.longitude
     )
     smoothedHeadingDegrees = heading
     hasSmoothedHeading = true
-    renderedCenterAltitude = sampled.point.altitude
-    glideTargetPoint = sampled.point
+    renderedCenterAltitude = sampled.altitude
+    glideTargetPoint = TrackPoint(sampled.latitude, sampled.longitude, sampled.altitude)
     glideHeadingDegrees = heading
     glideStartRange = INITIAL_OVERVIEW_RANGE_METERS
     glideEndRange = renderedRange
@@ -1243,8 +1249,8 @@ class GoogleMap3DContainer(
       map.setMapMode(Map3DMode.SATELLITE)
       map.setCamera(
         buildCamera(
-          sampled.point.latitude,
-          sampled.point.longitude,
+          sampled.latitude,
+          sampled.longitude,
           headingDegrees = 0.0,
           tiltDegrees = INITIAL_OVERVIEW_TILT_DEGREES,
           rangeMeters = glideStartRange
@@ -1633,11 +1639,7 @@ class GoogleMap3DContainer(
       (frameTimeNanos - lastPolylineUpdateNanos >= POLYLINE_UPDATE_INTERVAL_NANOS &&
         abs(currentDistanceMeters - lastPolylineDistanceMeters) >= MIN_POLYLINE_STEP_METERS)
     if (polylineDue) {
-      val polylineSample = SampledTrackPoint(
-        TrackPoint(currentLatitude, currentLongitude, currentAltitude),
-        currentSegmentIndex
-      )
-      appendTraveledPolylineTo(currentDistanceMeters, polylineSample)
+      appendTraveledPolylineTo(currentDistanceMeters, currentFrameSample)
       lastPolylineUpdateNanos = frameTimeNanos
     }
 
@@ -1670,13 +1672,10 @@ class GoogleMap3DContainer(
     return (progressPercent.coerceIn(0.0, 100.0) / 100.0) * totalTrackDistance
   }
 
-  private fun sampleTrackAtDistance(distanceMeters: Double): SampledTrackPoint {
+  private fun sampleTrackAtDistance(distanceMeters: Double): TrackSample {
     val sample = TrackSample()
     sampleTrackInto(distanceMeters, sample)
-    return SampledTrackPoint(
-      TrackPoint(sample.latitude, sample.longitude, sample.altitude),
-      sample.segmentIndex
-    )
+    return sample
   }
 
   private fun sampleTrackInto(distanceMeters: Double, out: TrackSample) {
