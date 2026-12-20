@@ -29,6 +29,7 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -86,9 +87,17 @@ class GoogleMap3DContainer(
   private var isDestroyed = false
 
   // Track & polyline state
-  private var pendingCoordinates: List<TrackPoint>? = null
+  private val parseExecutor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "offlinefitness-maps3d-parse").apply { isDaemon = true }
+  }
+  private var coordinatesGeneration: Long = 0L
+  private var lastCoordinatesSignature: Long? = null
+  private var pendingTrack: ParsedTrack? = null
   private var currentTrack: List<TrackPoint> = emptyList()
+  private var currentSanitizedIndices: IntArray = IntArray(0)
   private var fullTrackLatLng: List<LatLngAltitude> = emptyList()
+  private var sanitizedFullTrackLatLng: List<LatLngAltitude> = emptyList()
+  private var sanitizedPrefixCountAt: IntArray = IntArray(0)
   private var trackDistances: DoubleArray = DoubleArray(0)
   private var totalTrackDistance: Double = 0.0
   private var strokeColorInt: Int = DEFAULT_STROKE_COLOR
@@ -313,6 +322,10 @@ class GoogleMap3DContainer(
   fun destroyMapInstance(destroySharedView: Boolean = false) {
     if (isDestroyed) return
     isDestroyed = true
+    coordinatesGeneration += 1
+    lastCoordinatesSignature = null
+    pendingTrack = null
+    parseExecutor.shutdownNow()
     stopFrameLoop()
     mainHandler.removeCallbacksAndMessages(null)
 
@@ -391,12 +404,20 @@ class GoogleMap3DContainer(
 
       onMapReady(emptyMap())
 
-      val pending = pendingCoordinates
+      val pending = pendingTrack
       if (pending != null) {
-        pendingCoordinates = null
-        applyTrackToMap(pending)
+        pendingTrack = null
+        applyPreparedTrack(pending)
       } else if (currentTrack.isNotEmpty()) {
-        applyTrackToMap(currentTrack)
+        applyPreparedTrack(
+          ParsedTrack(
+            points = currentTrack,
+            cumulativeDistances = trackDistances,
+            sanitizedIndices = currentSanitizedIndices,
+            hasUsableAltitude = hasTrackAltitude,
+            summitSourceIndex = summitSourceIndex
+          )
+        )
       }
     }
   }
@@ -418,16 +439,54 @@ class GoogleMap3DContainer(
   // ---------------------------------------------------------------------------
 
   fun setCoordinates(rawCoordinates: List<Map<String, Any?>>) {
-    val parsed = parseTrackPoints(rawCoordinates)
-    if (parsed == currentTrack && pendingCoordinates == null) {
+    val signature = coordinatesSignature(rawCoordinates)
+    if (signature == lastCoordinatesSignature) {
       return
     }
-    currentTrack = parsed
+    lastCoordinatesSignature = signature
+    val generation = ++coordinatesGeneration
+    try {
+      parseExecutor.execute parse@{
+        val parsed = try {
+          FlyoverMath.parseTrackData(rawCoordinates)
+        } catch (e: Exception) {
+          Log.e(TAG, "Failed to parse track coordinates", e)
+          null
+        } ?: return@parse
+        mainHandler.post {
+          if (isDestroyed || generation != coordinatesGeneration) return@post
+          applyParsedTrackResult(parsed)
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Coordinate parse rejected", e)
+    }
+  }
+
+  private fun coordinatesSignature(rawCoordinates: List<Map<String, Any?>>): Long {
+    var hash = 1125899906842597L
+    for (entry in rawCoordinates) {
+      val lat = (entry["latitude"] as? Number)?.toDouble()
+      val lon = (entry["longitude"] as? Number)?.toDouble()
+      val alt = (entry["altitude"] as? Number)?.toDouble()
+      hash = 31 * hash + (lat?.toBits() ?: 0L)
+      hash = 31 * hash + (lon?.toBits() ?: 0L)
+      hash = 31 * hash + (alt?.toBits() ?: 0L)
+    }
+    return 31 * hash + rawCoordinates.size
+  }
+
+  private fun applyParsedTrackResult(parsed: ParsedTrack) {
+    if (parsed.points == currentTrack) {
+      return
+    }
+    currentTrack = parsed.points
+    currentSanitizedIndices = parsed.sanitizedIndices
     if (googleMap3D == null) {
-      pendingCoordinates = parsed
+      pendingTrack = parsed
       return
     }
-    applyTrackToMap(parsed)
+    applyPreparedTrack(parsed)
   }
 
   fun setStrokeColor(colorHex: String?) {
@@ -651,8 +710,26 @@ class GoogleMap3DContainer(
   // 3D Polyline Rendering (append-only during playback for thread safety)
   // ---------------------------------------------------------------------------
 
-  private fun applyTrackToMap(points: List<TrackPoint>) {
-    if (googleMap3D == null) return
+  private fun buildPrefixCounts(pointCount: Int, sanitizedIndices: IntArray): IntArray {
+    val counts = IntArray(pointCount)
+    var nextKept = 0
+    var keptCount = 0
+    for (i in 0 until pointCount) {
+      if (nextKept < sanitizedIndices.size && sanitizedIndices[nextKept] == i) {
+        keptCount += 1
+        nextKept += 1
+      }
+      counts[i] = keptCount
+    }
+    return counts
+  }
+
+  private fun applyPreparedTrack(parsed: ParsedTrack) {
+    if (googleMap3D == null) {
+      pendingTrack = parsed
+      return
+    }
+    val points = parsed.points
     pauseAnimationInternal()
     clearTraveledPolylines()
     clearMilestoneMarkers()
@@ -662,6 +739,9 @@ class GoogleMap3DContainer(
 
     if (points.size < 2) {
       fullTrackLatLng = emptyList()
+      sanitizedFullTrackLatLng = emptyList()
+      sanitizedPrefixCountAt = IntArray(0)
+      currentSanitizedIndices = IntArray(0)
       trackDistances = DoubleArray(0)
       totalTrackDistance = 0.0
       summitSourceIndex = -1
@@ -671,11 +751,20 @@ class GoogleMap3DContainer(
       return
     }
 
-    hasTrackAltitude = detectUsableAltitude(points)
-    fullTrackLatLng = points.map { polylineVertex(it) }
-    trackDistances = computeCumulativeDistances(points)
+    currentTrack = points
+    currentSanitizedIndices = parsed.sanitizedIndices
+    hasTrackAltitude = parsed.hasUsableAltitude
+    trackDistances = parsed.cumulativeDistances
     totalTrackDistance = trackDistances.lastOrNull() ?: 0.0
-    summitSourceIndex = findSummitSourceIndex(points)
+    summitSourceIndex = parsed.summitSourceIndex
+    val vertices = points.map { polylineVertex(it) }
+    fullTrackLatLng = vertices
+    val sanitized = ArrayList<LatLngAltitude>(parsed.sanitizedIndices.size)
+    for (index in parsed.sanitizedIndices) {
+      sanitized.add(vertices[index])
+    }
+    sanitizedFullTrackLatLng = sanitized
+    sanitizedPrefixCountAt = buildPrefixCounts(points.size, parsed.sanitizedIndices)
 
     val initialSeek = pendingSeekProgress
     pendingSeekProgress = null
@@ -724,9 +813,6 @@ class GoogleMap3DContainer(
   private fun polylineVertex(point: TrackPoint): LatLngAltitude {
     return LatLngAltitude(point.latitude, point.longitude, 0.0)
   }
-
-  private fun detectUsableAltitude(points: List<TrackPoint>): Boolean =
-    FlyoverMath.detectUsableAltitude(points)
 
   private fun buildPolylineOptions(path: List<LatLngAltitude>): PolylineOptions {
     return PolylineOptions().apply {
@@ -798,16 +884,7 @@ class GoogleMap3DContainer(
       return
     }
 
-    val rawPath = ArrayList<LatLngAltitude>(sampled.segmentIndex + 2)
-    val prefixEnd = min(sampled.segmentIndex + 1, fullTrackLatLng.size)
-    rawPath.addAll(fullTrackLatLng.subList(0, prefixEnd))
-    val tip = if (reachedEnd) {
-      fullTrackLatLng.last()
-    } else {
-      polylineVertex(sampled.point)
-    }
-    rawPath.add(tip)
-    val sanitizedPath = sanitizePolylinePath(rawPath)
+    val sanitizedPath = buildSanitizedTraveledPath(sampled, reachedEnd)
     if (sanitizedPath.size < 2) {
       return
     }
@@ -818,6 +895,46 @@ class GoogleMap3DContainer(
     drawnUpToSegmentIndex = sampled.segmentIndex
     lastDrawnLatLng = sanitizedPath.last()
     lastPolylineDistanceMeters = distanceMeters
+  }
+
+  private fun buildSanitizedTraveledPath(
+    sampled: SampledTrackPoint,
+    reachedEnd: Boolean
+  ): List<LatLngAltitude> {
+    if (sanitizedFullTrackLatLng.isEmpty()) {
+      return emptyList()
+    }
+    if (reachedEnd) {
+      return ArrayList(sanitizedFullTrackLatLng)
+    }
+    val segmentIndex = sampled.segmentIndex.coerceIn(0, fullTrackLatLng.lastIndex)
+    val prefixCount = if (segmentIndex < sanitizedPrefixCountAt.size) {
+      sanitizedPrefixCountAt[segmentIndex]
+    } else {
+      sanitizedFullTrackLatLng.size
+    }
+    val path = ArrayList<LatLngAltitude>(prefixCount + 1)
+    path.addAll(sanitizedFullTrackLatLng.subList(0, prefixCount))
+    appendSanitizedVertex(path, polylineVertex(sampled.point))
+    return path
+  }
+
+  private fun appendSanitizedVertex(path: MutableList<LatLngAltitude>, candidate: LatLngAltitude) {
+    if (!candidate.latitude.isFinite() ||
+      !candidate.longitude.isFinite() ||
+      !candidate.altitude.isFinite()
+    ) {
+      return
+    }
+    val last = path.lastOrNull()
+    if (last == null ||
+      haversineMeters(
+        TrackPoint(last.latitude, last.longitude, 0.0),
+        TrackPoint(candidate.latitude, candidate.longitude, 0.0)
+      ) >= FlyoverMath.MIN_POLYLINE_VERTEX_SPACING_METERS
+    ) {
+      path.add(candidate)
+    }
   }
 
   private fun appendTraveledPolylineTo(
@@ -1145,9 +1262,6 @@ class GoogleMap3DContainer(
     }
   }
 
-  private fun findSummitSourceIndex(points: List<TrackPoint>): Int =
-    FlyoverMath.findSummitSourceIndex(points)
-
   private fun resumeFlyoverFromCurrentDistance() {
     if (isDestroyed || googleMap3D == null || currentTrack.size < 2) return
     if (isInitialGliding) {
@@ -1301,14 +1415,6 @@ class GoogleMap3DContainer(
     }
 
     Choreographer.getInstance().postFrameCallback(frameCallback)
-  }
-
-  private fun computeCumulativeDistances(points: List<TrackPoint>): DoubleArray {
-    val distances = DoubleArray(points.size)
-    for (i in 1 until points.size) {
-      distances[i] = distances[i - 1] + haversineMeters(points[i - 1], points[i])
-    }
-    return distances
   }
 
   private fun progressForDistance(distanceMeters: Double): Double {
@@ -1641,9 +1747,6 @@ class GoogleMap3DContainer(
         existing.destroyMapInstance(destroySharedView = false)
       }
     }
-
-    private fun parseTrackPoints(rawCoordinates: List<Map<String, Any?>>): List<TrackPoint> =
-      FlyoverMath.parseTrackPoints(rawCoordinates)
 
     private fun parseColorOrDefault(colorHex: String?, fallback: Int): Int {
       if (colorHex.isNullOrBlank()) return fallback

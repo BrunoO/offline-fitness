@@ -9,6 +9,71 @@ import org.junit.Test
 class FlyoverMathTest {
 
   @Test
+  fun parseTrackData_matchesPointParseDistancesAndSanitizeIndices() {
+    val raw = listOf(
+      mapOf("latitude" to 45.0, "longitude" to 6.0, "altitude" to 500.0),
+      // Duplicate dropped by parse dedup.
+      mapOf("latitude" to 45.0, "longitude" to 6.0, "altitude" to 500.0),
+      // ~0.67 m north: kept by the 0.5 m parse rule but dropped by the 1 m polyline rule.
+      mapOf("latitude" to 45.000006, "longitude" to 6.0, "altitude" to 510.0),
+      // ~1.34 m north of the original: kept by both rules.
+      mapOf("latitude" to 45.000012, "longitude" to 6.0, "altitude" to 540.0),
+      // Non-finite coordinate dropped.
+      mapOf("latitude" to Double.NaN, "longitude" to 6.0, "altitude" to 600.0),
+      // Distant point kept.
+      mapOf("latitude" to 45.001, "longitude" to 6.0, "altitude" to 560.0)
+    )
+
+    val parsed = FlyoverMath.parseTrackData(raw)
+    val points = FlyoverMath.parseTrackPoints(raw)
+    assertEquals(points, parsed.points)
+    assertEquals(points.size, parsed.cumulativeDistances.size)
+    assertEquals(0.0, parsed.cumulativeDistances[0], 0.0)
+
+    var cumulative = 0.0
+    for (i in 1 until points.size) {
+      cumulative += FlyoverMath.haversineMeters(points[i - 1], points[i])
+      assertEquals(cumulative, parsed.cumulativeDistances[i], 1e-9)
+    }
+
+    val expectedSanitized = FlyoverMath.sanitizePolylineVertices(
+      rawPath = points.map { TrackPoint(it.latitude, it.longitude, 0.0) },
+      latOf = { it.latitude },
+      lonOf = { it.longitude },
+      altOf = { it.altitude }
+    )
+    assertEquals(expectedSanitized.size, parsed.sanitizedIndices.size)
+    for (j in parsed.sanitizedIndices.indices) {
+      val idx = parsed.sanitizedIndices[j]
+      assertEquals(expectedSanitized[j].latitude, points[idx].latitude, 0.0)
+      assertEquals(expectedSanitized[j].longitude, points[idx].longitude, 0.0)
+    }
+    assertEquals(FlyoverMath.detectUsableAltitude(points), parsed.hasUsableAltitude)
+    assertEquals(FlyoverMath.findSummitSourceIndex(points), parsed.summitSourceIndex)
+  }
+
+  @Test
+  fun sanitizeTrackIndices_requiresAtLeastTwoVerticesOneMeterApart() {
+    val closeOnly = listOf(
+      TrackPoint(45.0, 6.0, 0.0),
+      TrackPoint(45.000006, 6.0, 0.0) // ~0.67 m apart
+    )
+    assertTrue(FlyoverMath.sanitizeTrackIndices(closeOnly).isEmpty())
+    assertTrue(FlyoverMath.sanitizeTrackIndices(emptyList()).isEmpty())
+    assertTrue(FlyoverMath.sanitizeTrackIndices(listOf(TrackPoint(45.0, 6.0, 0.0))).isEmpty())
+  }
+
+  @Test
+  fun parseTrackData_handlesEmptyInput() {
+    val parsed = FlyoverMath.parseTrackData(emptyList())
+    assertTrue(parsed.points.isEmpty())
+    assertTrue(parsed.cumulativeDistances.isEmpty())
+    assertTrue(parsed.sanitizedIndices.isEmpty())
+    assertFalse(parsed.hasUsableAltitude)
+    assertEquals(-1, parsed.summitSourceIndex)
+  }
+
+  @Test
   fun parseTrackPoints_rejectsOutOfRangeCoordinates() {
     val raw = listOf(
       mapOf("latitude" to 45.0, "longitude" to 6.0, "altitude" to 500.0),

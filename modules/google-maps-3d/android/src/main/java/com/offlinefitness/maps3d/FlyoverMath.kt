@@ -9,6 +9,18 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
+ * Prepared track data produced off the UI thread: deduplicated points, cumulative
+ * distances, the greedy-sanitized polyline vertex indices, and altitude/summit flags.
+ */
+internal class ParsedTrack(
+  val points: List<TrackPoint>,
+  val cumulativeDistances: DoubleArray,
+  val sanitizedIndices: IntArray,
+  val hasUsableAltitude: Boolean,
+  val summitSourceIndex: Int
+)
+
+/**
  * Pure JVM geometry, sanitization, and kinematic helpers for the 3D flyover.
  * Kept free of Android/Play Services imports so every crash-critical invariant
  * (vertex deduplication, altitude plausibility, bearing wrap-around, summit detection)
@@ -46,7 +58,32 @@ internal object FlyoverMath {
   }
 
   fun parseTrackPoints(rawCoordinates: List<Map<String, Any?>>): List<TrackPoint> {
-    val result = ArrayList<TrackPoint>(rawCoordinates.size)
+    return parseTrackPointsAndDistances(rawCoordinates).first
+  }
+
+  /**
+   * Single-pass parse producing the deduplicated points, cumulative distances, sanitized
+   * polyline indices, and altitude/summit flags. Intended to run on a background thread so
+   * the UI thread only installs the finished result.
+   */
+  fun parseTrackData(rawCoordinates: List<Map<String, Any?>>): ParsedTrack {
+    val (points, distances) = parseTrackPointsAndDistances(rawCoordinates)
+    return ParsedTrack(
+      points = points,
+      cumulativeDistances = distances,
+      sanitizedIndices = sanitizeTrackIndices(points),
+      hasUsableAltitude = detectUsableAltitude(points),
+      summitSourceIndex = findSummitSourceIndex(points)
+    )
+  }
+
+  private fun parseTrackPointsAndDistances(
+    rawCoordinates: List<Map<String, Any?>>
+  ): Pair<List<TrackPoint>, DoubleArray> {
+    val points = ArrayList<TrackPoint>(rawCoordinates.size)
+    val distanceBuffer = DoubleArray(rawCoordinates.size)
+    var count = 0
+    var cumulativeMeters = 0.0
     var lastKept: TrackPoint? = null
     for (entry in rawCoordinates) {
       val lat = (entry["latitude"] as? Number)?.toDouble() ?: continue
@@ -57,12 +94,46 @@ internal object FlyoverMath {
       val alt = (entry["altitude"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
       val point = TrackPoint(latitude = lat, longitude = lon, altitude = alt)
       val prev = lastKept
-      if (prev == null || haversineMeters(prev, point) >= MIN_TRACK_POINT_SPACING_METERS) {
-        result.add(point)
+      if (prev == null) {
+        points.add(point)
+        distanceBuffer[count++] = 0.0
+        lastKept = point
+      } else {
+        val step = haversineMeters(prev, point)
+        if (step >= MIN_TRACK_POINT_SPACING_METERS) {
+          cumulativeMeters += step
+          points.add(point)
+          distanceBuffer[count++] = cumulativeMeters
+          lastKept = point
+        }
+      }
+    }
+    return points to distanceBuffer.copyOf(count)
+  }
+
+  /**
+   * Greedy keep-first indices of polyline vertices spaced at least
+   * [MIN_POLYLINE_VERTEX_SPACING_METERS] apart. Mirrors [sanitizePolylineVertices] applied
+   * to the full ground-clamped polyline, so a prefix of these indices equals sanitizing the
+   * raw prefix directly.
+   */
+  fun sanitizeTrackIndices(points: List<TrackPoint>): IntArray {
+    if (points.size < 2) return IntArray(0)
+    val kept = IntArray(points.size)
+    var count = 0
+    var lastKept: TrackPoint? = null
+    for (i in points.indices) {
+      val point = points[i]
+      if (!point.latitude.isFinite() || !point.longitude.isFinite()) continue
+      val prev = lastKept
+      if (prev == null ||
+        haversineMeters(prev, point) >= MIN_POLYLINE_VERTEX_SPACING_METERS
+      ) {
+        kept[count++] = i
         lastKept = point
       }
     }
-    return result
+    return if (count >= 2) kept.copyOf(count) else IntArray(0)
   }
 
   /**
