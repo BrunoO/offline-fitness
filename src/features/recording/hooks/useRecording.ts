@@ -68,6 +68,16 @@ export interface UseRecordingResult {
   discard: () => Promise<void>;
 }
 
+const resolveExternalStoppedSessionId = (
+  nextState: RecordingState,
+  hasSummary: boolean,
+  isStopping: boolean
+): string | null => {
+  if (nextState.phase !== 'stopped-unsaved') return null;
+  if (!nextState.sessionId || hasSummary || isStopping) return null;
+  return nextState.sessionId;
+};
+
 const describeError = (cause: unknown, fallback: string): string => {
   if (cause instanceof Error && cause.message) {
     return cause.message;
@@ -295,6 +305,7 @@ export function useRecording(): UseRecordingResult {
   const [isLowResourceMode, setIsLowResourceMode] = useState<boolean>(false);
   const isLowResourceModeRef = useRef<boolean>(false);
   const lastUiEmitWallMsRef = useRef<number>(0);
+  const stateEventGenerationRef = useRef<number>(0);
 
   const applyPauseClockState = useCallback((nextState: RecordingState) => {
     if (nextState.phase === 'paused') {
@@ -487,7 +498,10 @@ export function useRecording(): UseRecordingResult {
     let stateSubscription: { remove: () => void } | null = null;
     let locationSubscription: { remove: () => void } | null = null;
 
-    const handleExternalStateChange = async (nextState: RecordingState) => {
+    const handleExternalStateChange = async (
+      nextState: RecordingState,
+      eventGeneration: number
+    ) => {
       if (nextState.phase === 'paused') {
         heartRateService.detachRecording();
         slopeCalculatorRef.current?.onPause();
@@ -496,6 +510,9 @@ export function useRecording(): UseRecordingResult {
       if (nextState.phase === 'recording' && nextState.sessionId !== undefined) {
         try {
           const meta = await GpsTracker.getSessionMeta(nextState.sessionId);
+          // A newer pause/resume/stop event superseded this fetch; its pause clock is
+          // already tracked by applyPauseClockState and must not be overwritten.
+          if (eventGeneration !== stateEventGenerationRef.current) return;
           const lowResourceSession = meta.capture.lowPowerMode === true;
           isLowResourceModeRef.current = lowResourceSession;
           setIsLowResourceMode(lowResourceSession);
@@ -523,15 +540,16 @@ export function useRecording(): UseRecordingResult {
       // hook never called GpsTracker.stopRecording(), so the summary is
       // missing. Load it from disk via replaySession so the LastSessionCard
       // shows real distance/duration and the dev-only shadow comparison works.
-      if (
-        nextState.phase === 'stopped-unsaved' &&
-        nextState.sessionId !== undefined &&
-        summaryRef.current === null &&
-        !isStoppingRef.current
-      ) {
+      const stoppedSessionId = resolveExternalStoppedSessionId(
+        nextState,
+        summaryRef.current !== null,
+        isStoppingRef.current
+      );
+      if (stoppedSessionId !== null) {
         heartRateService.detachRecording();
         try {
-          const loaded = await loadStoppedSessionData(nextState.sessionId, summaryRef.current);
+          const loaded = await loadStoppedSessionData(stoppedSessionId, summaryRef.current);
+          if (eventGeneration !== stateEventGenerationRef.current) return;
           setActiveProfile(loaded.meta.profile);
           if (summaryRef.current === null) {
             setSummary(loaded.summary);
@@ -546,9 +564,11 @@ export function useRecording(): UseRecordingResult {
 
     try {
       stateSubscription = gpsTrackerEvents.addStateListener(nextState => {
+        stateEventGenerationRef.current += 1;
+        const eventGeneration = stateEventGenerationRef.current;
         applyPauseClockState(nextState);
         setState(nextState);
-        void handleExternalStateChange(nextState);
+        void handleExternalStateChange(nextState, eventGeneration);
       });
       locationSubscription = gpsTrackerEvents.addLocationListener(update => {
         const nowWallMs = Date.now();
