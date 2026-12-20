@@ -226,6 +226,33 @@ describe('useFlyoverPlayback', () => {
     expect(result.current.isPlaying).toBe(true);
   });
 
+  it('throttles traveledCoordinates recomputation during frame playback', () => {
+    const { result } = renderHook(() => useFlyoverPlayback(sampleStream));
+
+    act(() => {
+      result.current.play();
+    });
+    act(() => {
+      triggerNextFrame(1000); // establishes timestamp
+    });
+    act(() => {
+      triggerNextFrame(1200); // first progress tick -> breadcrumb update
+    });
+    const firstBreadcrumb = result.current.traveledCoordinates;
+    const progressAfter1200 = result.current.progress;
+
+    act(() => {
+      triggerNextFrame(1400); // +200 ms: progress advances, breadcrumb throttled
+    });
+    expect(result.current.progress).toBeGreaterThan(progressAfter1200);
+    expect(result.current.traveledCoordinates).toBe(firstBreadcrumb);
+
+    act(() => {
+      triggerNextFrame(1700); // +500 ms since last breadcrumb update -> refreshes
+    });
+    expect(result.current.traveledCoordinates).not.toBe(firstBreadcrumb);
+  });
+
   it('expands traveledCoordinates as playback progresses', () => {
     const { result } = renderHook(() => useFlyoverPlayback(sampleStream));
 

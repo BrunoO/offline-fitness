@@ -18,29 +18,36 @@ const DEFAULT_TARGET_DURATION_SECONDS = 30;
 const MAX_DELTA_REAL_SECONDS = 0.25;
 const PROGRESS_START = 0;
 const PROGRESS_END = 1;
+const TRAVELED_COORDINATES_THROTTLE_MS = 250;
+const EMPTY_TRAVELED_COORDINATES: LatLng[] = [];
 
 /**
- * Derives the list of traveled coordinates up to the current interpolated point for breadcrumbs.
+ * Derives the list of traveled coordinates up to the interpolated point for breadcrumbs.
+ * Uses a binary search plus precomputed per-track coordinate objects so each update is a
+ * shallow prefix slice instead of rebuilding every point object.
  */
 function deriveTraveledCoordinates(
   track: FlyoverTrack,
+  trackCoordinates: readonly LatLng[],
   currentPoint: FlyoverPoint | null
 ): LatLng[] {
   if (!currentPoint || track.points.length === 0) {
-    return [];
+    return EMPTY_TRAVELED_COORDINATES;
   }
 
-  const result: LatLng[] = [];
   const targetDistance = currentPoint.distance;
-
-  for (const pt of track.points) {
-    if (pt.distance <= targetDistance) {
-      result.push({ latitude: pt.latitude, longitude: pt.longitude });
+  let low = 0;
+  let high = track.points.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (track.points[mid].distance <= targetDistance) {
+      low = mid + 1;
     } else {
-      break;
+      high = mid;
     }
   }
 
+  const result = trackCoordinates.slice(0, low);
   const lastTraveled = result.at(-1);
   if (
     lastTraveled?.latitude !== currentPoint.latitude ||
@@ -115,6 +122,7 @@ export function useFlyoverPlayback(
 
   const [isPlaying, setIsPlaying] = useState(autoPlay && track.totalDuration > 0);
   const [progress, setProgress] = useState(PROGRESS_START);
+  const [traveledProgress, setTraveledProgress] = useState(PROGRESS_START);
   const [speedMultiplier, setSpeedMultiplier] = useState(
     Math.max(MIN_SPEED_MULTIPLIER, initialSpeed)
   );
@@ -123,17 +131,20 @@ export function useFlyoverPlayback(
   if (stream !== prevStream) {
     setPrevStream(stream);
     setProgress(PROGRESS_START);
+    setTraveledProgress(PROGRESS_START);
     setIsPlaying(autoPlay && track.totalDuration > 0);
   }
 
   const animFrameIdRef = useRef<number | null>(null);
   const lastTimestampRef = useRef<number | null>(null);
+  const lastTraveledUpdateRef = useRef<number | null>(null);
   const speedRef = useRef(speedMultiplier);
   const progressRef = useRef(progress);
   const targetDurationRef = useRef(targetDurationSeconds);
 
   useEffect(() => {
     lastTimestampRef.current = null;
+    lastTraveledUpdateRef.current = null;
     progressRef.current = PROGRESS_START;
   }, [stream]);
 
@@ -168,10 +179,21 @@ export function useFlyoverPlayback(
   const startTimeSeconds = track.points[0]?.time ?? 0;
   const elapsedSeconds = currentPoint ? Math.max(0, currentPoint.time - startTimeSeconds) : 0;
 
-  const traveledCoordinates = useMemo(
-    () => (includeTraveledCoordinates ? deriveTraveledCoordinates(track, currentPoint) : []),
-    [includeTraveledCoordinates, track, currentPoint]
+  const trackCoordinates = useMemo(
+    () =>
+      track.points.map(pt => ({
+        latitude: pt.latitude,
+        longitude: pt.longitude
+      })),
+    [track]
   );
+  const traveledCoordinates = useMemo(() => {
+    if (!includeTraveledCoordinates) {
+      return EMPTY_TRAVELED_COORDINATES;
+    }
+    const tip = getFlyoverPointAtProgress(track, traveledProgress);
+    return deriveTraveledCoordinates(track, trackCoordinates, tip);
+  }, [includeTraveledCoordinates, track, trackCoordinates, traveledProgress]);
   const completedDistanceMeters = currentPoint ? currentPoint.distance : 0;
 
   const play = useCallback(() => {
@@ -179,6 +201,7 @@ export function useFlyoverPlayback(
     if (progressRef.current >= PROGRESS_END) {
       progressRef.current = PROGRESS_START;
       setProgress(PROGRESS_START);
+      setTraveledProgress(PROGRESS_START);
     }
     setIsPlaying(true);
   }, [track.totalDuration]);
@@ -195,19 +218,26 @@ export function useFlyoverPlayback(
       if (progressRef.current >= PROGRESS_END) {
         progressRef.current = PROGRESS_START;
         setProgress(PROGRESS_START);
+        setTraveledProgress(PROGRESS_START);
       }
       setIsPlaying(true);
     }
   }, [isPlaying, track.totalDuration]);
 
-  const seekTo = useCallback((targetProgress: number) => {
-    if (!Number.isFinite(targetProgress)) return;
-    const clamped = Math.max(PROGRESS_START, Math.min(PROGRESS_END, targetProgress));
-    // Skip state updates when the position did not move (e.g. native progress echoes).
-    if (clamped === progressRef.current) return;
-    progressRef.current = clamped;
-    setProgress(clamped);
-  }, []);
+  const seekTo = useCallback(
+    (targetProgress: number) => {
+      if (!Number.isFinite(targetProgress)) return;
+      const clamped = Math.max(PROGRESS_START, Math.min(PROGRESS_END, targetProgress));
+      // Skip state updates when the position did not move (e.g. native progress echoes).
+      if (clamped === progressRef.current) return;
+      progressRef.current = clamped;
+      setProgress(clamped);
+      if (includeTraveledCoordinates) {
+        setTraveledProgress(clamped);
+      }
+    },
+    [includeTraveledCoordinates]
+  );
 
   const seekToTime = useCallback(
     (timeSeconds: number) => {
@@ -241,6 +271,7 @@ export function useFlyoverPlayback(
     lastTimestampRef.current = null;
     progressRef.current = PROGRESS_START;
     setProgress(PROGRESS_START);
+    setTraveledProgress(PROGRESS_START);
     if (track.totalDuration > 0) {
       setIsPlaying(true);
     }
@@ -265,20 +296,32 @@ export function useFlyoverPlayback(
         );
         const progressIncrement = (deltaRealSeconds * speedRef.current) / targetDurationRef.current;
         const nextProgress = progressRef.current + progressIncrement;
+        const shouldUpdateTraveled =
+          timestamp - (lastTraveledUpdateRef.current ?? 0) >= TRAVELED_COORDINATES_THROTTLE_MS;
 
         if (nextProgress >= PROGRESS_END) {
           if (loop) {
             const wrappedProgress = nextProgress - Math.floor(nextProgress);
             progressRef.current = wrappedProgress;
             setProgress(wrappedProgress);
+            setTraveledProgress(wrappedProgress);
+            lastTraveledUpdateRef.current = timestamp;
           } else {
             progressRef.current = PROGRESS_END;
             setProgress(PROGRESS_END);
+            setTraveledProgress(PROGRESS_END);
+            lastTraveledUpdateRef.current = timestamp;
             setIsPlaying(false);
           }
         } else {
           progressRef.current = nextProgress;
           setProgress(nextProgress);
+          // Throttle breadcrumb polyline rebuilds to ~4 Hz; the camera marker and HUD
+          // still update every frame.
+          if (includeTraveledCoordinates && shouldUpdateTraveled) {
+            lastTraveledUpdateRef.current = timestamp;
+            setTraveledProgress(nextProgress);
+          }
         }
       }
 
@@ -295,7 +338,7 @@ export function useFlyoverPlayback(
       }
       lastTimestampRef.current = null;
     };
-  }, [isPlaying, totalDurationSeconds, loop, stream]);
+  }, [isPlaying, totalDurationSeconds, loop, stream, includeTraveledCoordinates]);
 
   return {
     track,
