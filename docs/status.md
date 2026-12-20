@@ -137,6 +137,7 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
   - Replay/seek/restart after completion preserve the existing custom pose instead of snapshotting the finish orbit.
   - Center altitude offset and altitude mode are captured/restored alongside tilt, range, roll, heading, and pan; camera center altitude follows the track with the captured offset.
   - JS bridge/types pass `customPoseKey`; `GoogleMap3DFlyover` forwards it; no behavior change for presets.
+  - Device verification (Pixel 7 debug build): Custom selected during intro dive settled at trailhead with the Custom label (no orbital pose); pan while paused then Play preserved custom framing; 3D→2.5D→3D at 100% restored the custom framing (no blank/relaunch dive); replay from completion reset to 00:03/00:26 with custom framing preserved; `test_flyover_device.sh --check-only` passed 0 crashes/errors.
 
 - **Flyover derived preset & lifecycle cleanup**:
   - Auto 3D camera preset is derived during render (`useMemo`) with a keyed manual override instead of `useState`+`useEffect`, so the first 3D frame gets the relief-optimal preset; removed the unused `activityType` parameter from `resolveOptimalCameraPreset` (tests updated).
