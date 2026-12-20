@@ -328,23 +328,43 @@ export default function Flyover25DRenderer({
   const lastCameraUpdateRef = useRef(0);
   const lastHeadingRef = useRef<number | null>(null);
   const lastCenterRef = useRef<LatLng | null>(null);
+  // Keep the latest per-frame inputs in a ref so applyCamera stays identity-stable;
+  // otherwise the force effect below would depend on a per-frame callback and re-fire
+  // every frame (bypassing CAMERA_UPDATE_THROTTLE_MS) once forceCameraTick is non-zero.
+  const cameraInputsRef = useRef({
+    currentPoint,
+    track,
+    cameraMode,
+    coordinates: stream.coordinates
+  });
+  useEffect(() => {
+    cameraInputsRef.current = {
+      currentPoint,
+      track,
+      cameraMode,
+      coordinates: stream.coordinates
+    };
+  }, [currentPoint, track, cameraMode, stream.coordinates]);
 
-  const applyCamera = useCallback(
-    (force: boolean) => {
-      dispatchCameraUpdate({
-        map: mapRef.current,
-        point: currentPoint,
-        track,
-        cameraMode,
-        force,
-        coordinates: stream.coordinates,
-        lastCameraUpdateRef,
-        lastHeadingRef,
-        lastCenterRef
-      });
-    },
-    [currentPoint, track, cameraMode, stream.coordinates]
-  );
+  const applyCamera = useCallback((force: boolean) => {
+    const {
+      currentPoint: latestPoint,
+      track: latestTrack,
+      cameraMode: latestMode,
+      coordinates
+    } = cameraInputsRef.current;
+    dispatchCameraUpdate({
+      map: mapRef.current,
+      point: latestPoint,
+      track: latestTrack,
+      cameraMode: latestMode,
+      force,
+      coordinates,
+      lastCameraUpdateRef,
+      lastHeadingRef,
+      lastCenterRef
+    });
+  }, []);
 
   useEffect(() => {
     if (!active) {
