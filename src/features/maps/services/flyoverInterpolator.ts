@@ -8,10 +8,49 @@ const DEFAULT_SMOOTHING_WINDOW = 5;
 const DEFAULT_PITCH_DEGREES = 60;
 const DEFAULT_MIN_MOVEMENT_METERS = 1.5;
 const DEFAULT_FALLBACK_SPEED_MPS = 5.0;
+
+/**
+ * Selects the coordinate indices kept by canonical track preprocessing: finite lat/lon and at
+ * least MIN_TRACK_POINT_SPACING_METERS from the last kept point (keep-first). Matches the
+ * native FlyoverMath.parseTrackPoints dedup so "progress %" maps to the same place on both sides.
+ */
+export function selectTrackPointIndices(coords: readonly LatLng[]): number[] {
+  const keep: number[] = [];
+  let lastKept: LatLng | null = null;
+  for (let i = 0; i < coords.length; i++) {
+    const curr = coords[i];
+    if (!Number.isFinite(curr?.latitude) || !Number.isFinite(curr?.longitude)) {
+      continue;
+    }
+    if (lastKept === null || haversineDistance(lastKept, curr) >= MIN_TRACK_POINT_SPACING_METERS) {
+      keep.push(i);
+      lastKept = curr;
+    }
+  }
+  return keep;
+}
+
+function applyKeepIndices(stream: ActivityStream, keep: readonly number[]): ActivityStream {
+  const total = stream.coordinates.length;
+  const pickAligned = <T>(arr: T[] | undefined): T[] | undefined =>
+    arr?.length === total ? keep.map(index => arr[index]) : arr;
+  return {
+    coordinates: keep.map(index => stream.coordinates[index]),
+    altitude: pickAligned(stream.altitude) ?? [],
+    time: pickAligned(stream.time) ?? [],
+    heartrate: pickAligned(stream.heartrate)
+  };
+}
 const DEGREES_TO_RADIANS = Math.PI / 180;
 const RADIANS_TO_DEGREES = 180 / Math.PI;
 const MIN_PROGRESS = 0;
 const MAX_PROGRESS = 1;
+
+/**
+ * Keep-first minimum spacing in meters. Mirrors FlyoverMath.MIN_TRACK_POINT_SPACING_METERS
+ * on Android so the JS track and the native 3D camera share one vertex set and total distance.
+ */
+export const MIN_TRACK_POINT_SPACING_METERS = 0.5;
 
 /**
  * Calculates orthodromic distance in meters between two coordinates via Haversine formula.
@@ -265,7 +304,8 @@ function createSinglePointTrack(
   stream: ActivityStream,
   defaultPitch: number
 ): FlyoverTrack {
-  const singleAlt = resolvePointAltitude(0, 1, stream.altitude);
+  const resolvedAlt = resolvePointAltitude(0, 1, stream.altitude);
+  const singleAlt = Number.isFinite(resolvedAlt) ? resolvedAlt : 0;
   const singleTime = resolvePointTime(0, 1, stream.time, 0);
   const singleHr = resolvePointHeartrate(0, 1, stream.heartrate);
   const singlePoint: FlyoverPoint = {
@@ -351,7 +391,8 @@ function buildIntermediatePoints(
 
   for (let i = 0; i < coords.length; i++) {
     const curr = coords[i];
-    const alt = resolvePointAltitude(i, coords.length, stream.altitude);
+    const altRaw = resolvePointAltitude(i, coords.length, stream.altitude);
+    const alt = Number.isFinite(altRaw) ? altRaw : 0;
     minAlt = Math.min(minAlt, alt);
     maxAlt = Math.max(maxAlt, alt);
 
@@ -481,11 +522,18 @@ export function buildFlyoverTrack(
     return createEmptyTrack();
   }
 
-  const coords = stream.coordinates;
+  // Canonical preprocessing: drop non-finite coordinates and sub-0.5 m jitter once, here,
+  // so 2.5D, 3D native, and the HUD all measure the same track with the same total distance.
+  const keepIndices = selectTrackPointIndices(stream.coordinates);
+  if (keepIndices.length === 0) {
+    return createEmptyTrack();
+  }
+  const prepared = applyKeepIndices(stream, keepIndices);
+  const coords = prepared.coordinates;
   const defaultPitch = options?.defaultPitch ?? DEFAULT_PITCH_DEGREES;
 
   if (coords.length === 1) {
-    return createSinglePointTrack(coords[0], stream, defaultPitch);
+    return createSinglePointTrack(coords[0], prepared, defaultPitch);
   }
 
   const smoothingWindow = Math.max(1, options?.smoothingWindow ?? DEFAULT_SMOOTHING_WINDOW);
@@ -496,7 +544,7 @@ export function buildFlyoverTrack(
     cumulativeDistance,
     minAlt,
     maxAlt
-  } = buildIntermediatePoints(coords, stream, minMovement);
+  } = buildIntermediatePoints(coords, prepared, minMovement);
 
   const rawBearings = intermediatePoints.map(p => p.rawBearing);
   const smoothedBearings = smoothBearings(rawBearings, smoothingWindow);
@@ -522,7 +570,7 @@ export function buildFlyoverTrack(
       smoothBearing: smoothedBearings[idx],
       pitch: defaultPitch,
       grade: pointGrades[idx],
-      heartrate: resolvePointHeartrate(idx, coords.length, stream.heartrate)
+      heartrate: resolvePointHeartrate(idx, coords.length, prepared.heartrate)
     };
   });
 

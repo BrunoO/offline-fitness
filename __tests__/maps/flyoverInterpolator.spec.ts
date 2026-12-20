@@ -226,7 +226,7 @@ describe('buildFlyoverTrack', () => {
     const coords: LatLng[] = [
       { latitude: 45.0, longitude: 5.0 },
       { latitude: 45.001, longitude: 5.0 }, // moves North
-      { latitude: 45.0010001, longitude: 5.0 } // barely moved (< 1.5m)
+      { latitude: 45.001008, longitude: 5.0 } // moved ~0.9 m (above dedup, below 1.5 m movement)
     ];
     const stream: ActivityStream = {
       coordinates: coords,
@@ -234,7 +234,52 @@ describe('buildFlyoverTrack', () => {
       time: [0, 5, 10]
     };
     const track = buildFlyoverTrack(stream, { minMovementMeters: 1.5 });
+    expect(track.points).toHaveLength(3);
     expect(track.points[2].bearing).toBeCloseTo(track.points[1].bearing, 1);
+  });
+
+  it('drops sub-0.5 m jitter and non-finite coordinates like the native camera', () => {
+    const keptA = { latitude: 45.0, longitude: 5.0 };
+    const keptB = { latitude: 45.001, longitude: 5.0 };
+    const keptC = { latitude: 45.002, longitude: 5.0 };
+    const stream: ActivityStream = {
+      coordinates: [
+        keptA,
+        { latitude: 45.0000001, longitude: 5.0 }, // ~1 cm jitter from keptA
+        keptB,
+        { latitude: NaN, longitude: 5.001 }, // corrupt GPS fix
+        keptB, // duplicate of last kept
+        keptC
+      ],
+      altitude: [100, 999, 110, 500, 110, 120],
+      time: [0, 1, 10, 15, 20, 30],
+      heartrate: [80, 200, 85, 999, 85, 90]
+    };
+    const track = buildFlyoverTrack(stream);
+
+    expect(track.points.map(p => p.latitude)).toEqual([45.0, 45.001, 45.002]);
+    expect(track.points.map(p => p.altitude)).toEqual([100, 110, 120]);
+    expect(track.points.map(p => p.time)).toEqual([0, 10, 30]);
+    expect(track.points.map(p => p.heartrate)).toEqual([80, 85, 90]);
+    // Total distance equals the sum of kept-segment haversines (native parity rule).
+    const expected = haversineDistance(keptA, keptB) + haversineDistance(keptB, keptC);
+    expect(track.totalDistance).toBeCloseTo(expected, 6);
+  });
+
+  it('collapses fully stationary duplicate fixes to a single-point track', () => {
+    const stream: ActivityStream = {
+      coordinates: [
+        { latitude: 45.0, longitude: 5.0 },
+        { latitude: 45.0, longitude: 5.0 },
+        { latitude: 45.0, longitude: 5.0 }
+      ],
+      altitude: [250, 250, 250],
+      time: [0, 5, 10]
+    };
+    const track = buildFlyoverTrack(stream);
+    expect(track.points).toHaveLength(1);
+    expect(track.totalDistance).toBe(0);
+    expect(track.points[0].altitude).toBe(250);
   });
 
   it('smooths noisy heading oscillations using circular window', () => {
