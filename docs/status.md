@@ -1126,3 +1126,8 @@ A comprehensive code review was performed, covering technical debt, architecture
   - Validated against 14 IGN RGE ALTI-corrected walks (cutting MAE from `160.1 m` to `10.4 m` while keeping real climbs within ~1–9 m) and added regression tests in `__tests__/recording/replaySession.spec.ts` and `__tests__/recording/slope.spec.ts`.
 - **Testing**:
   - Added unit tests in `__tests__/activities/ignElevation.spec.ts`, `__tests__/activities/altitudeBackup.spec.ts`, `__tests__/backupAltitudeSync.spec.ts`, and modal integration tests in `__tests__/activities/ActivityEditModal.spec.tsx`.
+
+- **Flyover custom-camera hardening and test coverage**:
+  - Extracted custom pose cache/rules into JVM-testable `CustomCameraPose.kt` (25 Kotlin tests) and closed deferred-capture edges: a pending Custom selection captures when a finish orbit ends naturally, and Play interrupting the intro dive clears the stale pending flag.
+  - Generation-guarded the async recording pause-clock reconciliation so a stale `getSessionMeta` / stopped-session load can no longer wipe a newer pause state or overwrite summaries.
+  - Extracted `useLoadedFlyoverStream`, `use3DPlaybackBridge`, and `useFlyover3DCameraSelection` from `FlyoverScreen`; added Jest coverage for stream dedupe/cold-start fallback, 0% pending-seek no-op, derived/keyed camera preset cycling, 2.5D renderer camera throttling/force ticks, and FlyoverScreen 3D/2.5D mounting + `customPoseKey` forwarding.

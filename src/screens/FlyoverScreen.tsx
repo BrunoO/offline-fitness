@@ -11,11 +11,7 @@ import {
   useFlyoverPlayback,
   useKeepFlyoverAwake
 } from '@/features/maps';
-import {
-  computeElevationHysteresisGain,
-  loadStreamForActivity,
-  useActivitiesContext
-} from '@/features/activities';
+import { computeElevationHysteresisGain } from '@/features/activities';
 import { ActivityStream, RootStackParamList, simpleLogger } from '@/shared';
 import { useTheme } from '@/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -34,12 +30,12 @@ import {
 import {
   computeReliefScore,
   Flyover3DCameraPreset,
-  NEXT_3D_CAMERA_PRESET,
   resolve3DCameraParams,
-  resolveSport3DProfile,
-  resolveOptimalCameraPreset
+  resolveSport3DProfile
 } from '../utils/flyover3DConfig';
-import { flyoverCoordinatesToStream } from '../utils/activityTrack';
+import { use3DPlaybackBridge } from '@/features/maps/hooks/use3DPlaybackBridge';
+import { useFlyover3DCameraSelection } from '@/features/maps/hooks/useFlyover3DCameraSelection';
+import { useLoadedFlyoverStream } from '@/features/maps/hooks/useLoadedFlyoverStream';
 
 const NEXT_MAP_TYPE: Partial<Record<MapType, MapType>> = {
   hybrid: 'satellite',
@@ -148,86 +144,6 @@ function flyoverTrackTo3DCoordinates(
     longitude: pt.longitude,
     altitude: Number.isFinite(pt.altitude) ? pt.altitude : 0
   }));
-}
-
-function useLoadedFlyoverStream(
-  activityId: string | undefined,
-  routeCoordinates: Map3DCoordinate[] | undefined
-): { stream: ActivityStream | null; isLoading: boolean; activityType: string | undefined } {
-  const { globalActivities } = useActivitiesContext();
-  const [loadedStream, setLoadedStream] = useState<ActivityStream | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(Boolean(activityId));
-
-  const activity = activityId ? globalActivities.find(a => a.id === activityId) : undefined;
-  const generationRef = useRef(0);
-  const inFlightActivityIdRef = useRef<string | null>(null);
-  const loadedActivityIdRef = useRef<string | null>(null);
-
-  // Invalidate any in-flight load when the requested activity changes or the screen unmounts.
-  useEffect(() => {
-    return () => {
-      generationRef.current += 1;
-    };
-  }, [activityId]);
-
-  useEffect(() => {
-    if (!activityId) {
-      inFlightActivityIdRef.current = null;
-      loadedActivityIdRef.current = null;
-      setLoadedStream(null);
-      setIsLoading(false);
-      return;
-    }
-    if (!activity) {
-      if (globalActivities.length === 0) {
-        // Activities are still loading from storage on a cold open: stay in the loading
-        // state instead of flashing "No GPS Track Data".
-        setIsLoading(true);
-        return;
-      }
-      inFlightActivityIdRef.current = null;
-      loadedActivityIdRef.current = null;
-      setLoadedStream(null);
-      setIsLoading(false);
-      return;
-    }
-    if (
-      loadedActivityIdRef.current === activityId ||
-      inFlightActivityIdRef.current === activityId
-    ) {
-      return;
-    }
-    inFlightActivityIdRef.current = activityId;
-    const generation = generationRef.current;
-    setIsLoading(true);
-    void loadStreamForActivity(activity)
-      .then(result => {
-        if (generationRef.current !== generation) return;
-        inFlightActivityIdRef.current = null;
-        loadedActivityIdRef.current = activityId;
-        setLoadedStream(result ?? null);
-        setIsLoading(false);
-      })
-      .catch(() => {
-        if (generationRef.current !== generation) return;
-        inFlightActivityIdRef.current = null;
-        loadedActivityIdRef.current = activityId;
-        setLoadedStream(null);
-        setIsLoading(false);
-      });
-  }, [activityId, activity, globalActivities.length]);
-
-  const fallbackStream = useMemo(() => {
-    if (activityId || !routeCoordinates || routeCoordinates.length < 2) return null;
-    const stream = flyoverCoordinatesToStream(routeCoordinates);
-    return stream.coordinates.length >= 2 ? stream : null;
-  }, [activityId, routeCoordinates]);
-
-  return {
-    stream: loadedStream ?? fallbackStream,
-    isLoading,
-    activityType: activity?.type
-  };
 }
 
 interface FlyoverMapBodyProps {
@@ -347,81 +263,6 @@ function FlyoverMapBody({
       forceCameraTick={forceCameraTick}
     />
   );
-}
-
-function use3DPlaybackBridge(
-  seekPlayback: (targetProgress: number) => void,
-  setIsPlaying3D: React.Dispatch<React.SetStateAction<boolean>>,
-  map3DRef: React.RefObject<GoogleMaps3DViewRef | null>
-) {
-  const [initialProgress3D, setInitialProgress3D] = useState<number | undefined>(undefined);
-  const pendingSeek3DRef = useRef<number | null>(null);
-  const resumeAfterReadyRef = useRef(false);
-  const is3DReadyRef = useRef(false);
-  const isScrubbing3DRef = useRef(false);
-
-  const set3DReady = useCallback((ready: boolean) => {
-    is3DReadyRef.current = ready;
-  }, []);
-
-  const setScrubbing3D = useCallback((scrubbing: boolean) => {
-    isScrubbing3DRef.current = scrubbing;
-  }, []);
-
-  const schedulePendingSeek3D = useCallback((progressRatio: number, resumeAfterReady = false) => {
-    // Progress 0 is not a seek: let a fresh 3D mount replay its intro dive instead of
-    // snapping to the trailhead via seekTo(0).
-    const normalized = Number.isFinite(progressRatio) ? Math.min(1, Math.max(0, progressRatio)) : 0;
-    pendingSeek3DRef.current = normalized > 0 ? normalized : null;
-    resumeAfterReadyRef.current = resumeAfterReady;
-    setInitialProgress3D(normalized > 0 ? normalized * 100 : undefined);
-  }, []);
-
-  const handle3DMapReady = useCallback(() => {
-    is3DReadyRef.current = true;
-    const pending = pendingSeek3DRef.current;
-    const shouldResume = resumeAfterReadyRef.current;
-    pendingSeek3DRef.current = null;
-    resumeAfterReadyRef.current = false;
-    setInitialProgress3D(undefined);
-    // Always seek as a fallback: initialProgress prop may race with coordinates/applyTrack.
-    if (pending !== null && pending > 0) {
-      void map3DRef.current?.seekTo(pending * 100);
-    }
-    if (shouldResume) {
-      setIsPlaying3D(true);
-    }
-  }, [map3DRef, setIsPlaying3D]);
-
-  const handle3DProgress = useCallback(
-    (nextProgressPercent: number) => {
-      // Ignore camera progress echoes while the user is dragging: the slider owns progress.
-      if (isScrubbing3DRef.current) return;
-      seekPlayback(nextProgressPercent / 100);
-    },
-    [seekPlayback]
-  );
-
-  const handle3DComplete = useCallback(() => {
-    setIsPlaying3D(false);
-    seekPlayback(1);
-  }, [seekPlayback, setIsPlaying3D]);
-
-  const handle3DUserInteraction = useCallback(() => {
-    setIsPlaying3D(false);
-  }, [setIsPlaying3D]);
-
-  return {
-    initialProgress3D,
-    schedulePendingSeek3D,
-    handle3DMapReady,
-    handle3DProgress,
-    handle3DComplete,
-    handle3DUserInteraction,
-    is3DReadyRef,
-    set3DReady,
-    setScrubbing3D
-  };
 }
 
 interface FlyoverPlaybackActionsParams {
@@ -766,54 +607,6 @@ function resolveHeaderCameraMode(
   cameraMode: Flyover25DCameraMode
 ): FlyoverCameraMode {
   return renderMode === '3d' && cameraPreset === 'custom' ? 'custom' : cameraMode;
-}
-
-interface Flyover3DCameraSelection {
-  cameraPreset3D: Flyover3DCameraPreset;
-  lastNonCustomCameraPreset: Flyover3DCameraPreset;
-  handleCycleCamera: () => void;
-}
-
-function useFlyover3DCameraSelection(
-  activityKey: string,
-  renderMode: FlyoverRenderMode,
-  onCycle25DCamera: () => void,
-  trackDistanceMeters: number,
-  elevationGainMeters: number
-): Flyover3DCameraSelection {
-  const [manualPreset, setManualPreset] = useState<{
-    activityKey: string;
-    preset: Flyover3DCameraPreset;
-    fallbackPreset: Flyover3DCameraPreset;
-  } | null>(null);
-  // Derive the auto preset during render so the first 3D frame already uses the optimal
-  // framing; a manual cycle is a keyed override that expires when the activity changes.
-  const optimalCameraPreset = useMemo(
-    () => resolveOptimalCameraPreset(trackDistanceMeters, elevationGainMeters),
-    [trackDistanceMeters, elevationGainMeters]
-  );
-  const activeManualPreset =
-    manualPreset !== null && manualPreset.activityKey === activityKey ? manualPreset : null;
-  const cameraPreset3D: Flyover3DCameraPreset = activeManualPreset?.preset ?? optimalCameraPreset;
-  const lastNonCustomCameraPreset: Flyover3DCameraPreset =
-    cameraPreset3D === 'custom'
-      ? (activeManualPreset?.fallbackPreset ?? optimalCameraPreset)
-      : cameraPreset3D;
-
-  const handleCycleCamera = useCallback(() => {
-    if (renderMode === '3d') {
-      const nextPreset = NEXT_3D_CAMERA_PRESET[cameraPreset3D];
-      setManualPreset({
-        activityKey,
-        preset: nextPreset,
-        fallbackPreset: nextPreset === 'custom' ? cameraPreset3D : nextPreset
-      });
-      return;
-    }
-    onCycle25DCamera();
-  }, [renderMode, onCycle25DCamera, cameraPreset3D, activityKey]);
-
-  return { cameraPreset3D, lastNonCustomCameraPreset, handleCycleCamera };
 }
 
 function resolveFlyoverActivityKey(params: RootStackParamList['Flyover3D']): string {
