@@ -402,5 +402,133 @@ class FlyoverMathTest {
       rangeMeters = 800.0
     )
     assertEquals(65.0, lookingBackTilt, 1e-6)
+
+    // Primitive-coordinate overload (allocation-free frame path) must match exactly.
+    val primitiveTilt = FlyoverMath.computeSightlineClearanceTilt(
+      track = ridgeTrack,
+      trackDistances = distances,
+      currentSegmentIndex = ridgeTrack.lastIndex,
+      currentDistanceMeters = distances.last(),
+      targetLatitude = ridgeTrack.last().latitude,
+      targetLongitude = ridgeTrack.last().longitude,
+      targetAltitudeMeters = 1740.0,
+      headingDegrees = 0.0,
+      proposedTiltDegrees = 65.0,
+      rangeMeters = 800.0
+    )
+    assertEquals(clearedTilt, primitiveTilt, 1e-12)
+  }
+
+  @Test
+  fun sampleTrackInto_interpolatesAndHandlesBoundariesAndAntimeridian() {
+    val p0 = TrackPoint(45.0, 179.999, 100.0)
+    val p1 = TrackPoint(45.0, -179.999, 120.0)
+    val total = FlyoverMath.haversineMeters(p0, p1)
+    val points = listOf(p0, p1)
+    val distances = doubleArrayOf(0.0, total)
+    val out = TrackSample()
+
+    FlyoverMath.sampleTrackInto(points, distances, total, 0.0, out)
+    assertEquals(45.0, out.latitude, 1e-9)
+    assertEquals(179.999, out.longitude, 1e-9)
+    assertEquals(100.0, out.altitude, 1e-9)
+    assertEquals(0, out.segmentIndex)
+
+    FlyoverMath.sampleTrackInto(points, distances, total, total, out)
+    assertEquals(-179.999, out.longitude, 1e-9)
+    assertEquals(120.0, out.altitude, 1e-9)
+    assertEquals(0, out.segmentIndex)
+
+    FlyoverMath.sampleTrackInto(points, distances, total, total * 0.5, out)
+    assertEquals(45.0, out.latitude, 1e-9)
+    assertTrue(
+      "Expected midpoint near antimeridian, got ${out.longitude}",
+      kotlin.math.abs(kotlin.math.abs(out.longitude) - 180.0) < 0.01
+    )
+    assertEquals(110.0, out.altitude, 1e-9)
+
+    // Multi-segment search: end clamps to last segment index, midpoint interpolates.
+    val mid = TrackPoint(0.0, 0.005, 50.0)
+    val end = TrackPoint(0.0, 0.01, 100.0)
+    val line = listOf(TrackPoint(0.0, 0.0, 0.0), mid, end)
+    val seg1 = FlyoverMath.haversineMeters(line[0], mid)
+    val seg2 = FlyoverMath.haversineMeters(mid, end)
+    val lineDistances = doubleArrayOf(0.0, seg1, seg1 + seg2)
+    FlyoverMath.sampleTrackInto(line, lineDistances, seg1 + seg2, seg1 + seg2, out)
+    assertEquals(1, out.segmentIndex)
+    assertEquals(100.0, out.altitude, 1e-9)
+    FlyoverMath.sampleTrackInto(line, lineDistances, seg1 + seg2, seg1 + seg2 * 0.5, out)
+    assertEquals(1, out.segmentIndex)
+    assertEquals(75.0, out.altitude, 1e-9)
+
+    // Degenerate/empty tracks fall back to first point / zeroed sample.
+    FlyoverMath.sampleTrackInto(listOf(TrackPoint(1.0, 2.0, 3.0)), doubleArrayOf(0.0), 0.0, 50.0, out)
+    assertEquals(1.0, out.latitude, 0.0)
+    assertEquals(0, out.segmentIndex)
+    FlyoverMath.sampleTrackInto(emptyList(), DoubleArray(0), 0.0, 0.0, out)
+    assertEquals(0.0, out.latitude, 0.0)
+    assertEquals(0, out.segmentIndex)
+  }
+
+  @Test
+  fun primitiveOverloads_matchTrackPointReferenceMath() {
+    val start = TrackPoint(45.0, 6.0, 0.0)
+    val mid = TrackPoint(45.002, 6.0, 0.0)
+    val east = TrackPoint(45.002, 6.003, 0.0)
+
+    assertEquals(
+      FlyoverMath.computeBearing(start, east),
+      FlyoverMath.computeBearing(start.latitude, start.longitude, east.latitude, east.longitude),
+      1e-12
+    )
+    assertEquals(
+      FlyoverMath.computeCurvatureFactor(start, mid, east),
+      FlyoverMath.computeCurvatureFactor(
+        start.latitude,
+        start.longitude,
+        mid.latitude,
+        mid.longitude,
+        east.latitude,
+        east.longitude
+      ),
+      1e-12
+    )
+
+    val pan = FlyoverMath.CameraPanOffset(eastMeters = 120.0, northMeters = 80.0)
+    val out = DoubleArray(2)
+    FlyoverMath.applyCameraPanOffset(45.01, 6.02, pan, out)
+    val reference = FlyoverMath.applyCameraPanOffset(TrackPoint(45.01, 6.02, 15.0), pan)
+    assertEquals(reference.latitude, out[0], 1e-12)
+    assertEquals(reference.longitude, out[1], 1e-12)
+
+    FlyoverMath.applyCameraPanOffset(45.01, 6.02, FlyoverMath.CameraPanOffset(Double.NaN, 0.0), out)
+    assertEquals(45.01, out[0], 0.0)
+    assertEquals(6.02, out[1], 0.0)
+
+    val scratch = MutableCameraReactiveTargets()
+    FlyoverMath.computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = 65.0,
+      baseRangeMeters = 800.0,
+      grade = -0.1,
+      curvatureFactor = 0.4,
+      minTiltDegrees = 0.0,
+      maxTiltDegrees = 85.0,
+      minRangeMeters = 50.0,
+      maxRangeMeters = 20_000.0,
+      out = scratch
+    )
+    val targets = FlyoverMath.computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = 65.0,
+      baseRangeMeters = 800.0,
+      grade = -0.1,
+      curvatureFactor = 0.4,
+      minTiltDegrees = 0.0,
+      maxTiltDegrees = 85.0,
+      minRangeMeters = 50.0,
+      maxRangeMeters = 20_000.0
+    )
+    assertEquals(targets.tiltDegrees, scratch.tiltDegrees, 1e-12)
+    assertEquals(targets.rangeMeters, scratch.rangeMeters, 1e-12)
+    assertEquals(targets.headingTauSeconds, scratch.headingTauSeconds, 1e-12)
   }
 }

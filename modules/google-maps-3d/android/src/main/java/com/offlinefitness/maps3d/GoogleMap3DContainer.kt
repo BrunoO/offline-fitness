@@ -128,6 +128,13 @@ class GoogleMap3DContainer(
   private var lastPolylineDistanceMeters: Double = -1.0
   private var lastProgressEmitNanos: Long = 0L
 
+  // Reusable main-thread scratch objects for the 60 fps frame loop (no per-sample allocations).
+  private val currentFrameSample = TrackSample()
+  private val behindSample = TrackSample()
+  private val aheadSample = TrackSample()
+  private val cameraCenterScratch = DoubleArray(2)
+  private val reactiveTargetsScratch = MutableCameraReactiveTargets()
+
   // Initial regional-to-start eased dive & finish orbit state
   private var isInitialGliding: Boolean = false
   private var isOrbitingFinish: Boolean = false
@@ -1005,12 +1012,24 @@ class GoogleMap3DContainer(
     if (currentTrack.size < 2) return
     stopInitialGlide()
     val sampled = sampleTrackAtDistance(currentDistanceMeters)
-    val heading = computeTargetHeading(currentDistanceMeters, sampled.point)
+    val heading = computeTargetHeading(
+      currentDistanceMeters,
+      sampled.point.latitude,
+      sampled.point.longitude
+    )
     smoothedHeadingDegrees = heading
     hasSmoothedHeading = true
     renderedCenterAltitude = sampled.point.altitude
     try {
-      map.setCamera(buildCamera(sampled.point, heading, renderedTilt, renderedRange))
+      map.setCamera(
+        buildCamera(
+          sampled.point.latitude,
+          sampled.point.longitude,
+          heading,
+          renderedTilt,
+          renderedRange
+        )
+      )
     } catch (e: Exception) {
       Log.w(TAG, "Error snapping 3D camera", e)
     }
@@ -1021,7 +1040,11 @@ class GoogleMap3DContainer(
     if (currentTrack.size < 2) return
     stopInitialGlide()
     val sampled = sampleTrackAtDistance(currentDistanceMeters)
-    val heading = computeTargetHeading(currentDistanceMeters, sampled.point)
+    val heading = computeTargetHeading(
+      currentDistanceMeters,
+      sampled.point.latitude,
+      sampled.point.longitude
+    )
     smoothedHeadingDegrees = heading
     hasSmoothedHeading = true
     renderedCenterAltitude = sampled.point.altitude
@@ -1040,7 +1063,8 @@ class GoogleMap3DContainer(
       map.setMapMode(Map3DMode.SATELLITE)
       map.setCamera(
         buildCamera(
-          point = sampled.point,
+          sampled.point.latitude,
+          sampled.point.longitude,
           headingDegrees = 0.0,
           tiltDegrees = INITIAL_OVERVIEW_TILT_DEGREES,
           rangeMeters = glideStartRange
@@ -1138,11 +1162,11 @@ class GoogleMap3DContainer(
     val approachHeading = if (hasSmoothedHeading) {
       smoothedHeadingDegrees
     } else {
-      computeTargetHeading(totalTrackDistance, finishPoint)
+      computeTargetHeading(totalTrackDistance, finishPoint.latitude, finishPoint.longitude)
     }
     renderedCenterAltitude = finishPoint.altitude
     val orbitCamera = Camera(
-      cameraCenter(finishPoint),
+      cameraCenter(finishPoint.latitude, finishPoint.longitude),
       normalizeBearing(approachHeading),
       if (isCustomCameraMode) cameraTilt else FINISH_ORBIT_TILT_DEGREES,
       cameraRoll,
@@ -1340,10 +1364,18 @@ class GoogleMap3DContainer(
     val stepMeters = baseSpeedMps * speedMultiplier * dtSeconds
     currentDistanceMeters = min(currentDistanceMeters + stepMeters, totalTrackDistance)
 
-    val sampled = sampleTrackAtDistance(currentDistanceMeters)
-    val curvatureFactor = if (isCustomCameraMode) 0.0 else computeCurvatureFactor(currentDistanceMeters, sampled.point)
+    sampleTrackInto(currentDistanceMeters, currentFrameSample)
+    val currentLatitude = currentFrameSample.latitude
+    val currentLongitude = currentFrameSample.longitude
+    val currentAltitude = currentFrameSample.altitude
+    val currentSegmentIndex = currentFrameSample.segmentIndex
+    val curvatureFactor = if (isCustomCameraMode) {
+      0.0
+    } else {
+      computeCurvatureFactor(currentDistanceMeters, currentLatitude, currentLongitude)
+    }
     val reactiveTargets = computeTerrainReactiveCameraTargets(currentDistanceMeters, curvatureFactor)
-    val targetHeading = computeTargetHeading(currentDistanceMeters, sampled.point)
+    val targetHeading = computeTargetHeading(currentDistanceMeters, currentLatitude, currentLongitude)
     if (!hasSmoothedHeading) {
       smoothedHeadingDegrees = targetHeading
       hasSmoothedHeading = true
@@ -1358,9 +1390,10 @@ class GoogleMap3DContainer(
         FlyoverMath.computeSightlineClearanceTilt(
           track = currentTrack,
           trackDistances = trackDistances,
-          currentSegmentIndex = sampled.segmentIndex,
+          currentSegmentIndex = currentSegmentIndex,
           currentDistanceMeters = currentDistanceMeters,
-          targetPoint = sampled.point,
+          targetLatitude = currentLatitude,
+          targetLongitude = currentLongitude,
           targetAltitudeMeters = renderedCenterAltitude + CAMERA_ABSOLUTE_OFFSET_METERS,
           headingDegrees = smoothedHeadingDegrees,
           proposedTiltDegrees = reactiveTargets.tiltDegrees,
@@ -1379,11 +1412,11 @@ class GoogleMap3DContainer(
       renderedTilt += (targetTilt - renderedTilt) * tiltAlpha
       renderedRange += (reactiveTargets.rangeMeters - renderedRange) * rangeAlpha
       val altitudeAlpha = 1.0 - exp(-dtSeconds / CAMERA_ALTITUDE_SMOOTHING_TAU_SEC)
-      renderedCenterAltitude += (sampled.point.altitude - renderedCenterAltitude) * altitudeAlpha
+      renderedCenterAltitude += (currentAltitude - renderedCenterAltitude) * altitudeAlpha
     }
 
     try {
-      map.setCamera(buildCamera(sampled.point, smoothedHeadingDegrees, renderedTilt, renderedRange))
+      map.setCamera(buildCamera(currentLatitude, currentLongitude, smoothedHeadingDegrees, renderedTilt, renderedRange))
     } catch (e: Exception) {
       Log.w(TAG, "Error updating 3D camera frame", e)
     }
@@ -1394,7 +1427,11 @@ class GoogleMap3DContainer(
       (frameTimeNanos - lastPolylineUpdateNanos >= POLYLINE_UPDATE_INTERVAL_NANOS &&
         abs(currentDistanceMeters - lastPolylineDistanceMeters) >= MIN_POLYLINE_STEP_METERS)
     if (polylineDue) {
-      appendTraveledPolylineTo(currentDistanceMeters, sampled)
+      val polylineSample = SampledTrackPoint(
+        TrackPoint(currentLatitude, currentLongitude, currentAltitude),
+        currentSegmentIndex
+      )
+      appendTraveledPolylineTo(currentDistanceMeters, polylineSample)
       lastPolylineUpdateNanos = frameTimeNanos
     }
 
@@ -1428,56 +1465,65 @@ class GoogleMap3DContainer(
   }
 
   private fun sampleTrackAtDistance(distanceMeters: Double): SampledTrackPoint {
-    val lastIdx = currentTrack.lastIndex
-    if (lastIdx <= 0 || totalTrackDistance <= 0.0) {
-      return SampledTrackPoint(currentTrack.first(), 0)
-    }
-    val clamped = distanceMeters.coerceIn(0.0, totalTrackDistance)
-    if (clamped >= totalTrackDistance) {
-      return SampledTrackPoint(currentTrack.last(), lastIdx - 1)
-    }
-
-    var low = 0
-    var high = lastIdx - 1
-    while (low < high) {
-      val mid = (low + high + 1) ushr 1
-      if (trackDistances[mid] <= clamped) {
-        low = mid
-      } else {
-        high = mid - 1
-      }
-    }
-
-    val segStart = trackDistances[low]
-    val segEnd = trackDistances[low + 1]
-    val segLen = segEnd - segStart
-    val fraction = if (segLen > 1e-6) ((clamped - segStart) / segLen).coerceIn(0.0, 1.0) else 0.0
-    val a = currentTrack[low]
-    val b = currentTrack[low + 1]
-    val interpolated = TrackPoint(
-      latitude = a.latitude + (b.latitude - a.latitude) * fraction,
-      // Take the shortest way around the globe so antimeridian segments do not sweep via 0°.
-      longitude = FlyoverMath.interpolateLongitude(a.longitude, b.longitude, fraction),
-      altitude = a.altitude + (b.altitude - a.altitude) * fraction
+    val sample = TrackSample()
+    sampleTrackInto(distanceMeters, sample)
+    return SampledTrackPoint(
+      TrackPoint(sample.latitude, sample.longitude, sample.altitude),
+      sample.segmentIndex
     )
-    return SampledTrackPoint(interpolated, low)
   }
 
-  private fun computeTargetHeading(distanceMeters: Double, currentPoint: TrackPoint): Double {
+  private fun sampleTrackInto(distanceMeters: Double, out: TrackSample) {
+    FlyoverMath.sampleTrackInto(
+      points = currentTrack,
+      trackDistances = trackDistances,
+      totalDistance = totalTrackDistance,
+      distanceMeters = distanceMeters,
+      out = out
+    )
+  }
+
+  private fun computeTargetHeading(
+    distanceMeters: Double,
+    currentLatitude: Double,
+    currentLongitude: Double
+  ): Double {
     if (currentTrack.size < 2 || totalTrackDistance <= 0.0) return 0.0
     val lookAheadMeters = (renderedRange * LOOK_AHEAD_RANGE_FACTOR)
       .coerceIn(MIN_LOOK_AHEAD_METERS, MAX_LOOK_AHEAD_METERS)
     if (distanceMeters < totalTrackDistance - 1.0) {
-      val aheadPoint = sampleTrackAtDistance(min(distanceMeters + lookAheadMeters, totalTrackDistance)).point
+      sampleTrackInto(min(distanceMeters + lookAheadMeters, totalTrackDistance), aheadSample)
       // Guard coincident points (loops/hairpins returning to the current position) so atan2(0,0)
       // does not snap the heading north.
-      if (haversineMeters(currentPoint, aheadPoint) >= 0.5) {
-        return computeBearing(currentPoint, aheadPoint)
+      if (FlyoverMath.haversineMeters(
+          currentLatitude,
+          currentLongitude,
+          aheadSample.latitude,
+          aheadSample.longitude
+        ) >= 0.5
+      ) {
+        return FlyoverMath.computeBearing(
+          currentLatitude,
+          currentLongitude,
+          aheadSample.latitude,
+          aheadSample.longitude
+        )
       }
     }
-    val behindPoint = sampleTrackAtDistance(max(0.0, totalTrackDistance - lookAheadMeters)).point
-    if (haversineMeters(behindPoint, currentPoint) >= 0.5) {
-      return computeBearing(behindPoint, currentPoint)
+    sampleTrackInto(max(0.0, totalTrackDistance - lookAheadMeters), behindSample)
+    if (FlyoverMath.haversineMeters(
+        behindSample.latitude,
+        behindSample.longitude,
+        currentLatitude,
+        currentLongitude
+      ) >= 0.5
+    ) {
+      return FlyoverMath.computeBearing(
+        behindSample.latitude,
+        behindSample.longitude,
+        currentLatitude,
+        currentLongitude
+      )
     }
     return if (hasSmoothedHeading) smoothedHeadingDegrees else 0.0
   }
@@ -1488,32 +1534,46 @@ class GoogleMap3DContainer(
     val dAhead = min(totalTrackDistance, distanceMeters + GRADE_WINDOW_HALF_METERS)
     val span = dAhead - dBehind
     if (span < 15.0) return 0.0
-    val altBehind = sampleTrackAtDistance(dBehind).point.altitude
-    val altAhead = sampleTrackAtDistance(dAhead).point.altitude
+    sampleTrackInto(dBehind, behindSample)
+    val altBehind = behindSample.altitude
+    sampleTrackInto(dAhead, aheadSample)
+    val altAhead = aheadSample.altitude
     if (!altBehind.isFinite() || !altAhead.isFinite()) return 0.0
     return ((altAhead - altBehind) / span).coerceIn(-0.25, 0.25)
   }
 
-  private fun computeCurvatureFactor(distanceMeters: Double, currentPoint: TrackPoint): Double {
+  private fun computeCurvatureFactor(
+    distanceMeters: Double,
+    currentLatitude: Double,
+    currentLongitude: Double
+  ): Double {
     if (currentTrack.size < 3 || totalTrackDistance < 50.0) return 0.0
-    val behindPoint = sampleTrackAtDistance(max(0.0, distanceMeters - CURVATURE_BEHIND_METERS)).point
-    val aheadPoint = sampleTrackAtDistance(min(totalTrackDistance, distanceMeters + CURVATURE_AHEAD_METERS)).point
-    return FlyoverMath.computeCurvatureFactor(behindPoint, currentPoint, aheadPoint)
+    sampleTrackInto(max(0.0, distanceMeters - CURVATURE_BEHIND_METERS), behindSample)
+    val behindLatitude = behindSample.latitude
+    val behindLongitude = behindSample.longitude
+    sampleTrackInto(min(totalTrackDistance, distanceMeters + CURVATURE_AHEAD_METERS), aheadSample)
+    return FlyoverMath.computeCurvatureFactor(
+      behindLatitude,
+      behindLongitude,
+      currentLatitude,
+      currentLongitude,
+      aheadSample.latitude,
+      aheadSample.longitude
+    )
   }
 
   private fun computeTerrainReactiveCameraTargets(
     distanceMeters: Double,
     curvatureFactor: Double
-  ): FlyoverMath.CameraReactiveTargets {
+  ): MutableCameraReactiveTargets {
     if (isCustomCameraMode) {
-      return FlyoverMath.CameraReactiveTargets(
-        tiltDegrees = cameraTilt,
-        rangeMeters = cameraRange,
-        headingTauSeconds = FlyoverMath.BASE_HEADING_SMOOTHING_TAU_SEC
-      )
+      reactiveTargetsScratch.tiltDegrees = cameraTilt
+      reactiveTargetsScratch.rangeMeters = cameraRange
+      reactiveTargetsScratch.headingTauSeconds = FlyoverMath.BASE_HEADING_SMOOTHING_TAU_SEC
+      return reactiveTargetsScratch
     }
     val grade = computeLocalGrade(distanceMeters)
-    return FlyoverMath.computeTerrainAndCurvatureTargets(
+    FlyoverMath.computeTerrainAndCurvatureTargets(
       baseTiltDegrees = cameraTilt,
       baseRangeMeters = cameraRange,
       grade = grade,
@@ -1521,25 +1581,32 @@ class GoogleMap3DContainer(
       minTiltDegrees = MIN_TILT_DEGREES,
       maxTiltDegrees = MAX_TILT_DEGREES,
       minRangeMeters = MIN_RANGE_METERS,
-      maxRangeMeters = MAX_RANGE_METERS
+      maxRangeMeters = MAX_RANGE_METERS,
+      out = reactiveTargetsScratch
     )
+    return reactiveTargetsScratch
   }
 
   private fun cameraAltitudeMode(): Int =
     if (hasTrackAltitude) AltitudeMode.ABSOLUTE else AltitudeMode.RELATIVE_TO_GROUND
 
-  private fun cameraCenter(point: TrackPoint): LatLngAltitude {
-    val centerPoint = if (isCustomCameraMode) {
-      FlyoverMath.applyCameraPanOffset(point, customCameraPanOffset)
-    } else {
-      point
+  private fun cameraCenter(point: TrackPoint): LatLngAltitude =
+    cameraCenter(point.latitude, point.longitude)
+
+  private fun cameraCenter(latitude: Double, longitude: Double): LatLngAltitude {
+    var centerLatitude = latitude
+    var centerLongitude = longitude
+    if (isCustomCameraMode) {
+      FlyoverMath.applyCameraPanOffset(latitude, longitude, customCameraPanOffset, cameraCenterScratch)
+      centerLatitude = cameraCenterScratch[0]
+      centerLongitude = cameraCenterScratch[1]
     }
     val altitude = if (hasTrackAltitude) {
       renderedCenterAltitude + CAMERA_ABSOLUTE_OFFSET_METERS
     } else {
       CAMERA_GROUND_OFFSET_METERS
     }
-    return LatLngAltitude(centerPoint.latitude, centerPoint.longitude, altitude)
+    return LatLngAltitude(centerLatitude, centerLongitude, altitude)
   }
 
   private fun buildCamera(
@@ -1547,9 +1614,17 @@ class GoogleMap3DContainer(
     headingDegrees: Double,
     tiltDegrees: Double,
     rangeMeters: Double
+  ): Camera = buildCamera(point.latitude, point.longitude, headingDegrees, tiltDegrees, rangeMeters)
+
+  private fun buildCamera(
+    latitude: Double,
+    longitude: Double,
+    headingDegrees: Double,
+    tiltDegrees: Double,
+    rangeMeters: Double
   ): Camera {
     return Camera(
-      cameraCenter(point),
+      cameraCenter(latitude, longitude),
       normalizeBearing(headingDegrees),
       tiltDegrees,
       cameraRoll,
@@ -1759,9 +1834,6 @@ class GoogleMap3DContainer(
 
     private fun haversineMeters(a: TrackPoint, b: TrackPoint): Double =
       FlyoverMath.haversineMeters(a, b)
-
-    private fun computeBearing(from: TrackPoint, to: TrackPoint): Double =
-      FlyoverMath.computeBearing(from, to)
 
     private fun normalizeBearing(degrees: Double): Double =
       FlyoverMath.normalizeBearing(degrees)

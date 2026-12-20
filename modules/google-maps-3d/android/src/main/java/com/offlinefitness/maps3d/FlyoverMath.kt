@@ -20,6 +20,28 @@ internal class ParsedTrack(
   val summitSourceIndex: Int
 )
 
+/** Reusable destination for track sampling so the frame loop avoids per-sample allocations. */
+internal class TrackSample {
+  var latitude: Double = 0.0
+  var longitude: Double = 0.0
+  var altitude: Double = 0.0
+  var segmentIndex: Int = 0
+
+  fun setPoint(point: TrackPoint, segmentIndex: Int) {
+    latitude = point.latitude
+    longitude = point.longitude
+    altitude = point.altitude
+    this.segmentIndex = segmentIndex
+  }
+}
+
+/** Reusable destination for terrain/curvature camera targets (mirrors CameraReactiveTargets). */
+internal class MutableCameraReactiveTargets(
+  var tiltDegrees: Double = 0.0,
+  var rangeMeters: Double = 0.0,
+  var headingTauSeconds: Double = 0.0
+)
+
 /**
  * Pure JVM geometry, sanitization, and kinematic helpers for the 3D flyover.
  * Kept free of Android/Play Services imports so every crash-critical invariant
@@ -206,9 +228,18 @@ internal object FlyoverMath {
   }
 
   fun computeBearing(from: TrackPoint, to: TrackPoint): Double {
-    val lat1 = Math.toRadians(from.latitude)
-    val lat2 = Math.toRadians(to.latitude)
-    val dLon = Math.toRadians(to.longitude - from.longitude)
+    return computeBearing(from.latitude, from.longitude, to.latitude, to.longitude)
+  }
+
+  fun computeBearing(
+    fromLatitude: Double,
+    fromLongitude: Double,
+    toLatitude: Double,
+    toLongitude: Double
+  ): Double {
+    val lat1 = Math.toRadians(fromLatitude)
+    val lat2 = Math.toRadians(toLatitude)
+    val dLon = Math.toRadians(toLongitude - fromLongitude)
     val y = sin(dLon) * cos(lat2)
     val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
     return normalizeBearing(Math.toDegrees(atan2(y, x)))
@@ -242,20 +273,38 @@ internal object FlyoverMath {
 
   /** Applies a route-relative pan offset to a point using a great-circle destination. */
   fun applyCameraPanOffset(point: TrackPoint, panOffset: CameraPanOffset): TrackPoint {
+    val out = DoubleArray(2)
+    applyCameraPanOffset(point.latitude, point.longitude, panOffset, out)
+    return point.copy(latitude = out[0], longitude = out[1])
+  }
+
+  /** Allocation-free variant writing [targetLatitude, targetLongitude] into [out]. */
+  fun applyCameraPanOffset(
+    latitude: Double,
+    longitude: Double,
+    panOffset: CameraPanOffset,
+    out: DoubleArray
+  ) {
     if (!panOffset.eastMeters.isFinite() || !panOffset.northMeters.isFinite()) {
-      return point
+      out[0] = latitude
+      out[1] = longitude
+      return
     }
 
     val distanceMeters = sqrt(
       panOffset.eastMeters * panOffset.eastMeters +
         panOffset.northMeters * panOffset.northMeters
     )
-    if (distanceMeters <= 0.0) return point
+    if (distanceMeters <= 0.0) {
+      out[0] = latitude
+      out[1] = longitude
+      return
+    }
 
     val angularDistance = distanceMeters / EARTH_RADIUS_METERS
     val bearingRadians = atan2(panOffset.eastMeters, panOffset.northMeters)
-    val startLatitude = Math.toRadians(point.latitude)
-    val startLongitude = Math.toRadians(point.longitude)
+    val startLatitude = Math.toRadians(latitude)
+    val startLongitude = Math.toRadians(longitude)
     val targetLatitude = asin(
       (
         sin(startLatitude) * cos(angularDistance) +
@@ -267,10 +316,8 @@ internal object FlyoverMath {
       cos(angularDistance) - sin(startLatitude) * sin(targetLatitude)
     )
 
-    return point.copy(
-      latitude = Math.toDegrees(targetLatitude),
-      longitude = normalizeBearing(Math.toDegrees(targetLongitude) + 180.0) - 180.0
-    )
+    out[0] = Math.toDegrees(targetLatitude)
+    out[1] = normalizeBearing(Math.toDegrees(targetLongitude) + 180.0) - 180.0
   }
 
   fun normalizeBearing(degrees: Double): Double {
@@ -329,6 +376,59 @@ internal object FlyoverMath {
   const val SIGHTLINE_SAMPLE_STEP_METERS = 25.0
 
   /**
+   * Samples the track at [distanceMeters] into a reusable [TrackSample], matching the
+   * original binary-search + interpolation behavior (including antimeridian handling).
+   */
+  fun sampleTrackInto(
+    points: List<TrackPoint>,
+    trackDistances: DoubleArray,
+    totalDistance: Double,
+    distanceMeters: Double,
+    out: TrackSample
+  ) {
+    if (points.isEmpty()) {
+      out.latitude = 0.0
+      out.longitude = 0.0
+      out.altitude = 0.0
+      out.segmentIndex = 0
+      return
+    }
+    val lastIdx = points.lastIndex
+    if (lastIdx <= 0 || totalDistance <= 0.0) {
+      out.setPoint(points.first(), 0)
+      return
+    }
+    val clamped = distanceMeters.coerceIn(0.0, totalDistance)
+    if (clamped >= totalDistance) {
+      out.setPoint(points.last(), lastIdx - 1)
+      return
+    }
+
+    var low = 0
+    var high = lastIdx - 1
+    while (low < high) {
+      val mid = (low + high + 1) ushr 1
+      if (trackDistances[mid] <= clamped) {
+        low = mid
+      } else {
+        high = mid - 1
+      }
+    }
+
+    val segStart = trackDistances[low]
+    val segEnd = trackDistances[low + 1]
+    val segLen = segEnd - segStart
+    val fraction = if (segLen > 1e-6) ((clamped - segStart) / segLen).coerceIn(0.0, 1.0) else 0.0
+    val a = points[low]
+    val b = points[low + 1]
+    out.latitude = a.latitude + (b.latitude - a.latitude) * fraction
+    // Take the shortest way around the globe so antimeridian segments do not sweep via 0°.
+    out.longitude = interpolateLongitude(a.longitude, b.longitude, fraction)
+    out.altitude = a.altitude + (b.altitude - a.altitude) * fraction
+    out.segmentIndex = low
+  }
+
+  /**
    * Computes a normalized curvature factor in [0, 1] from the angular turn between
    * the incoming segment (behind -> current) and outgoing segment (current -> ahead).
    */
@@ -337,11 +437,29 @@ internal object FlyoverMath {
     currentPoint: TrackPoint,
     aheadPoint: TrackPoint
   ): Double {
-    val distIn = haversineMeters(behindPoint, currentPoint)
-    val distOut = haversineMeters(currentPoint, aheadPoint)
+    return computeCurvatureFactor(
+      behindPoint.latitude,
+      behindPoint.longitude,
+      currentPoint.latitude,
+      currentPoint.longitude,
+      aheadPoint.latitude,
+      aheadPoint.longitude
+    )
+  }
+
+  fun computeCurvatureFactor(
+    behindLatitude: Double,
+    behindLongitude: Double,
+    currentLatitude: Double,
+    currentLongitude: Double,
+    aheadLatitude: Double,
+    aheadLongitude: Double
+  ): Double {
+    val distIn = haversineMeters(behindLatitude, behindLongitude, currentLatitude, currentLongitude)
+    val distOut = haversineMeters(currentLatitude, currentLongitude, aheadLatitude, aheadLongitude)
     if (distIn < 20.0 || distOut < 20.0) return 0.0
-    val bearingIn = computeBearing(behindPoint, currentPoint)
-    val bearingOut = computeBearing(currentPoint, aheadPoint)
+    val bearingIn = computeBearing(behindLatitude, behindLongitude, currentLatitude, currentLongitude)
+    val bearingOut = computeBearing(currentLatitude, currentLongitude, aheadLatitude, aheadLongitude)
     val turnDeg = kotlin.math.abs(shortestSignedAngularDelta(bearingIn, bearingOut))
     return ((turnDeg - CURVATURE_START_DEGREES) / CURVATURE_SPAN_DEGREES).coerceIn(0.0, 1.0)
   }
@@ -362,6 +480,37 @@ internal object FlyoverMath {
     minRangeMeters: Double,
     maxRangeMeters: Double
   ): CameraReactiveTargets {
+    val scratch = MutableCameraReactiveTargets()
+    computeTerrainAndCurvatureTargets(
+      baseTiltDegrees = baseTiltDegrees,
+      baseRangeMeters = baseRangeMeters,
+      grade = grade,
+      curvatureFactor = curvatureFactor,
+      minTiltDegrees = minTiltDegrees,
+      maxTiltDegrees = maxTiltDegrees,
+      minRangeMeters = minRangeMeters,
+      maxRangeMeters = maxRangeMeters,
+      out = scratch
+    )
+    return CameraReactiveTargets(
+      tiltDegrees = scratch.tiltDegrees,
+      rangeMeters = scratch.rangeMeters,
+      headingTauSeconds = scratch.headingTauSeconds
+    )
+  }
+
+  /** Allocation-free variant writing into [out]. */
+  fun computeTerrainAndCurvatureTargets(
+    baseTiltDegrees: Double,
+    baseRangeMeters: Double,
+    grade: Double,
+    curvatureFactor: Double,
+    minTiltDegrees: Double,
+    maxTiltDegrees: Double,
+    minRangeMeters: Double,
+    maxRangeMeters: Double,
+    out: MutableCameraReactiveTargets
+  ) {
     val safeGrade = if (grade.isFinite()) grade else 0.0
     val safeCurvature = if (curvatureFactor.isFinite()) curvatureFactor.coerceIn(0.0, 1.0) else 0.0
     // Scale tilt reductions smoothly down to 0 at Helicopter-level tilts (<= 35°)
@@ -395,11 +544,9 @@ internal object FlyoverMath {
     val headingTau = BASE_HEADING_SMOOTHING_TAU_SEC -
       (BASE_HEADING_SMOOTHING_TAU_SEC - MIN_CURVATURE_HEADING_TAU_SEC) * safeCurvature
 
-    return CameraReactiveTargets(
-      tiltDegrees = targetTilt,
-      rangeMeters = targetRange,
-      headingTauSeconds = headingTau
-    )
+    out.tiltDegrees = targetTilt
+    out.rangeMeters = targetRange
+    out.headingTauSeconds = headingTau
   }
 
   /**
@@ -413,6 +560,33 @@ internal object FlyoverMath {
     currentSegmentIndex: Int,
     currentDistanceMeters: Double,
     targetPoint: TrackPoint,
+    targetAltitudeMeters: Double,
+    headingDegrees: Double,
+    proposedTiltDegrees: Double,
+    rangeMeters: Double
+  ): Double {
+    return computeSightlineClearanceTilt(
+      track = track,
+      trackDistances = trackDistances,
+      currentSegmentIndex = currentSegmentIndex,
+      currentDistanceMeters = currentDistanceMeters,
+      targetLatitude = targetPoint.latitude,
+      targetLongitude = targetPoint.longitude,
+      targetAltitudeMeters = targetAltitudeMeters,
+      headingDegrees = headingDegrees,
+      proposedTiltDegrees = proposedTiltDegrees,
+      rangeMeters = rangeMeters
+    )
+  }
+
+  /** Allocation-free variant taking the target coordinates directly. */
+  fun computeSightlineClearanceTilt(
+    track: List<TrackPoint>,
+    trackDistances: DoubleArray,
+    currentSegmentIndex: Int,
+    currentDistanceMeters: Double,
+    targetLatitude: Double,
+    targetLongitude: Double,
     targetAltitudeMeters: Double,
     headingDegrees: Double,
     proposedTiltDegrees: Double,
@@ -451,7 +625,8 @@ internal object FlyoverMath {
 
       val required = evaluateSightlineObstructionTilt(
         candidatePoint = track[cursor],
-        targetPoint = targetPoint,
+        targetLatitude = targetLatitude,
+        targetLongitude = targetLongitude,
         targetAltitudeMeters = targetAltitudeMeters,
         backBearing = backBearing,
         eyeHorizontalDist = eyeHorizontalDist,
@@ -514,7 +689,8 @@ internal object FlyoverMath {
 
   private fun evaluateSightlineObstructionTilt(
     candidatePoint: TrackPoint,
-    targetPoint: TrackPoint,
+    targetLatitude: Double,
+    targetLongitude: Double,
     targetAltitudeMeters: Double,
     backBearing: Double,
     eyeHorizontalDist: Double,
@@ -524,12 +700,22 @@ internal object FlyoverMath {
     val heightAboveTarget = candidatePoint.altitude - targetAltitudeMeters
     if (heightAboveTarget <= SIGHTLINE_MIN_OBSTRUCTION_HEIGHT_METERS) return proposedTiltDegrees
 
-    val horizDist = haversineMeters(targetPoint, candidatePoint)
+    val horizDist = haversineMeters(
+      targetLatitude,
+      targetLongitude,
+      candidatePoint.latitude,
+      candidatePoint.longitude
+    )
     if (horizDist < SIGHTLINE_MIN_DISTANCE_METERS || horizDist > eyeHorizontalDist + 150.0) {
       return proposedTiltDegrees
     }
 
-    val bearingToPt = computeBearing(targetPoint, candidatePoint)
+    val bearingToPt = computeBearing(
+      targetLatitude,
+      targetLongitude,
+      candidatePoint.latitude,
+      candidatePoint.longitude
+    )
     val angleOffsetRad = Math.toRadians(kotlin.math.abs(shortestSignedAngularDelta(backBearing, bearingToPt)))
     if (angleOffsetRad >= Math.PI / 2.0) return proposedTiltDegrees
 
