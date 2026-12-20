@@ -7,12 +7,23 @@ import { useEffect } from 'react';
  */
 export function useKeepFlyoverAwake(active: boolean): void {
   useEffect(() => {
-    if (active) {
-      void activateKeepAwakeAsync();
-    } else {
+    if (!active) {
       void deactivateKeepAwake();
+      return;
     }
+    let cancelled = false;
+    // If the screen blurs before activation resolves, release the lock immediately
+    // instead of leaving it held with no further cleanup.
+    void activateKeepAwakeAsync().then(
+      () => {
+        if (cancelled) {
+          void deactivateKeepAwake();
+        }
+      },
+      () => {}
+    );
     return () => {
+      cancelled = true;
       void deactivateKeepAwake();
     };
   }, [active]);

@@ -914,14 +914,18 @@ export function FlyoverScreen() {
   const handle3DMapError = useCallback(
     (message: string) => {
       simpleLogger.warn('3D map unavailable, falling back to 2.5D:', message);
+      const wasPlaying = isPlaying3D;
       set3DReady(false);
       setIsPlaying3D(false);
       setIs3DUnavailable(true);
       setRenderMode('2.5d');
       setForceCameraTick(t => t + 1);
+      if (wasPlaying) {
+        playPlayback();
+      }
       setFallbackNotice('3D map unavailable — switched to 2.5D');
     },
-    [set3DReady]
+    [isPlaying3D, playPlayback, set3DReady]
   );
 
   const handleClose = useCallback(() => {
@@ -953,10 +957,11 @@ export function FlyoverScreen() {
   const activityType = route.params?.activityType ?? loadedActivityType;
   const hasValidTrack = Boolean(stream && stream.coordinates.length >= 2);
 
-  // Reset the manual-preset flag when switching activities so the heuristic
-  // can re-run for the new track.
+  // Reset the manual-preset flag and any latched 3D-unavailable fallback when switching
+  // activities so the heuristic can re-run and 3D gets a fresh attempt for the new track.
   useEffect(() => {
     setCameraPresetManuallyChosen(false);
+    setIs3DUnavailable(false);
   }, [route.params?.activityId]);
   const mapTypeLabel = renderMode === '3d' ? mapMode3D.toLowerCase() : mapType25D;
   // Sum raw positive altitude deltas through the canonical 1.5 m deadband hysteresis so
