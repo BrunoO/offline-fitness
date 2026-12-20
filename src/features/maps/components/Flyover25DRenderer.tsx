@@ -13,7 +13,7 @@ import {
   shortestAngularDifference
 } from '../services/flyoverInterpolator';
 import { HAS_GOOGLE_MAPS_KEY } from '../services/googleMapsKey';
-import { FlyoverCameraMode, FlyoverPoint, FlyoverTrack } from '../types/flyover.types';
+import { Flyover25DCameraMode, FlyoverPoint, FlyoverTrack } from '../types/flyover.types';
 import MapsUnavailablePlaceholder from './MapsUnavailablePlaceholder';
 
 const CAMERA_UPDATE_THROTTLE_MS = 450;
@@ -41,7 +41,7 @@ export interface Flyover25DRendererProps {
   currentPoint: FlyoverPoint | null;
   traveledCoordinates: LatLng[];
   mapType: MapType;
-  cameraMode: FlyoverCameraMode;
+  cameraMode: Flyover25DCameraMode;
   active: boolean;
   /** Increment to force an immediate (unthrottled) camera update, e.g. on seek complete or mode change. */
   forceCameraTick?: number;
@@ -75,7 +75,7 @@ interface FlyoverMapLayersProps {
   streamCoordinates?: LatLng[];
   traveledCoordinates: LatLng[];
   currentPoint: FlyoverPoint | null;
-  cameraMode: FlyoverCameraMode;
+  cameraMode: Flyover25DCameraMode;
   primaryColor: string;
   markerContainerStyle: StyleProp<ViewStyle>;
 }
@@ -170,7 +170,7 @@ interface CameraAnimationParams {
   map: MapView | null;
   point: FlyoverPoint | null;
   track: FlyoverTrack;
-  cameraMode: FlyoverCameraMode;
+  cameraMode: Flyover25DCameraMode;
   force: boolean;
   lastHeadingRef: React.RefObject<number | null>;
   lastCenterRef: React.RefObject<LatLng | null>;

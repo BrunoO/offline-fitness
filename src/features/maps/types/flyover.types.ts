@@ -1,6 +1,8 @@
 import { LatLng } from '@/shared';
 
 export type FlyoverCameraMode = 'follow' | 'north-up' | 'overview' | 'custom';
+/** 2.5D renderer modes: custom framing is a 3D-only preset. */
+export type Flyover25DCameraMode = Exclude<FlyoverCameraMode, 'custom'>;
 
 export interface FlyoverPoint {
   /** Geographic coordinate latitude in degrees */

@@ -34,6 +34,7 @@ export { useKeepFlyoverAwake } from './hooks/useKeepFlyoverAwake';
 // Flyover Mathematics & Data Pipeline
 export type {
   FlyoverCameraMode,
+  Flyover25DCameraMode,
   FlyoverPipelineOptions,
   FlyoverPlaybackOptions,
   FlyoverPlaybackState,

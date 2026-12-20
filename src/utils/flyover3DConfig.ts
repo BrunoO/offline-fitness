@@ -134,7 +134,6 @@ export function computeReliefScore(
  * of this activity. Falls back to 'chase' for flat/missing data.
  */
 export function resolveOptimalCameraPreset(
-  activityType: string | undefined,
   trackDistanceMeters: number,
   elevationGainMeters: number
 ): Flyover3DCameraPreset {

@@ -76,20 +76,20 @@ describe('flyover3DConfig', () => {
   describe('resolveOptimalCameraPreset', () => {
     it('picks helicopter for mountainous/high-relief tracks', () => {
       // 500m gain over 5km = 10% relief
-      expect(resolveOptimalCameraPreset('Hike', 5_000, 500)).toBe('helicopter');
+      expect(resolveOptimalCameraPreset(5_000, 500)).toBe('helicopter');
     });
 
     it('picks helicopter for very long outings', () => {
-      expect(resolveOptimalCameraPreset('Ride', 40_000, 200)).toBe('helicopter');
+      expect(resolveOptimalCameraPreset(40_000, 200)).toBe('helicopter');
     });
 
     it('picks drone for moderate relief', () => {
       // 3% relief
-      expect(resolveOptimalCameraPreset('Run', 10_000, 300)).toBe('drone');
+      expect(resolveOptimalCameraPreset(10_000, 300)).toBe('drone');
     });
 
     it('picks chase for flat/gentle tracks', () => {
-      expect(resolveOptimalCameraPreset('Walk', 5_000, 10)).toBe('chase');
+      expect(resolveOptimalCameraPreset(5_000, 10)).toBe('chase');
     });
 
     it('does not treat noisy flat altitude jitter as climbing', () => {
@@ -102,15 +102,15 @@ describe('flyover3DConfig', () => {
       const hysteresisGain = computeElevationHysteresisGain(altitudes);
 
       // Raw point-to-point summation fabricates a false climb (~1.6% relief -> drone).
-      expect(resolveOptimalCameraPreset('Walk', 5_000, rawPositiveSum)).not.toBe('chase');
+      expect(resolveOptimalCameraPreset(5_000, rawPositiveSum)).not.toBe('chase');
       // Canonical deadband hysteresis keeps the flat track flat -> chase framing.
       expect(hysteresisGain).toBe(0);
-      expect(resolveOptimalCameraPreset('Walk', 5_000, hysteresisGain)).toBe('chase');
+      expect(resolveOptimalCameraPreset(5_000, hysteresisGain)).toBe('chase');
     });
 
     it('falls back gracefully for missing/invalid data', () => {
-      expect(resolveOptimalCameraPreset(undefined, 0, 0)).toBe('chase');
-      expect(resolveOptimalCameraPreset('Run', NaN, 100)).toBe('chase');
+      expect(resolveOptimalCameraPreset(0, 0)).toBe('chase');
+      expect(resolveOptimalCameraPreset(NaN, 100)).toBe('chase');
     });
   });
 });

@@ -130,6 +130,12 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Flyover derived preset & lifecycle cleanup**:
+  - Auto 3D camera preset is derived during render (`useMemo`) with a keyed manual override instead of `useState`+`useEffect`, so the first 3D frame gets the relief-optimal preset; removed the unused `activityType` parameter from `resolveOptimalCameraPreset` (tests updated).
+  - 2.5D camera mode is now typed `Flyover25DCameraMode = Exclude<FlyoverCameraMode, 'custom'>` in the renderer/screen, so custom framing cannot silently degrade to follow.
+  - 0% pending 3D restore is normalized to "no seek", letting a fresh 3D mount replay the intro dive instead of snapping via `seekTo(0)`.
+  - The 3D view now stays mounted across focus blur (touch-disabled while blurred, playback paused in place) instead of unmounting/remounting; blur cleanup no longer schedules pending seeks or resets readiness. 3D-unavailable fallback latch is keyed by activity without a reset effect.
+
 - **Flyover touch targets ≥44 pt**: speed pills now use 44×44 minimum targets with wrapping container, Close/Theater icon buttons are 44×44, header action pills have 44 pt minimum height (header bar padding trimmed to keep the same row height), and the theater-mode exit button has a 44 pt minimum height. Tests assert the 44 pt styles.
 
 - **Native 3D vertex preparation off UI thread**: the parse worker now builds a `PreparedTrack` containing the prepared `LatLngAltitude` full and sanitized vertex lists plus sanitized prefix counts (`FlyoverMath.buildSanitizedPrefixCounts`); `applyPreparedTrack` on the main thread only assigns the prepared references instead of mapping points and building lists per track install. JVM tests 20/20; debug APK smoke passed all three flyover scenarios (playback screenshot showed Pause + 00:03/00:20 + 0.3/1.5 km).
