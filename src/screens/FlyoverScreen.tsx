@@ -316,7 +316,7 @@ function FlyoverMapBody({
 }
 
 function use3DPlaybackBridge(
-  playback: ReturnType<typeof useFlyoverPlayback>,
+  seekPlayback: (targetProgress: number) => void,
   setIsPlaying3D: React.Dispatch<React.SetStateAction<boolean>>,
   map3DRef: React.RefObject<GoogleMaps3DViewRef | null>
 ) {
@@ -360,15 +360,15 @@ function use3DPlaybackBridge(
     (nextProgressPercent: number) => {
       // Ignore camera progress echoes while the user is dragging: the slider owns progress.
       if (isScrubbing3DRef.current) return;
-      playback.seekTo(nextProgressPercent / 100);
+      seekPlayback(nextProgressPercent / 100);
     },
-    [playback]
+    [seekPlayback]
   );
 
   const handle3DComplete = useCallback(() => {
     setIsPlaying3D(false);
-    playback.seekTo(1);
-  }, [playback, setIsPlaying3D]);
+    seekPlayback(1);
+  }, [seekPlayback, setIsPlaying3D]);
 
   const handle3DUserInteraction = useCallback(() => {
     setIsPlaying3D(false);
@@ -398,7 +398,13 @@ interface FlyoverPlaybackActionsParams {
   setMapType25D: React.Dispatch<React.SetStateAction<MapType>>;
   setCameraMode: React.Dispatch<React.SetStateAction<FlyoverCameraMode>>;
   setForceCameraTick: React.Dispatch<React.SetStateAction<number>>;
-  playback: ReturnType<typeof useFlyoverPlayback>;
+  seekPlayback: (targetProgress: number) => void;
+  pausePlayback: () => void;
+  playPlayback: () => void;
+  togglePlayPlayback: () => void;
+  restartPlayback: () => void;
+  isPlaying25D: boolean;
+  getPlaybackProgress: () => number;
   map3DRef: React.RefObject<GoogleMaps3DViewRef | null>;
   schedulePendingSeek3D: (progressRatio: number, resumeAfterReady?: boolean) => void;
   is3DReadyRef: React.RefObject<boolean>;
@@ -417,7 +423,13 @@ function useFlyoverPlaybackActions({
   setMapType25D,
   setCameraMode,
   setForceCameraTick,
-  playback,
+  seekPlayback,
+  pausePlayback,
+  playPlayback,
+  togglePlayPlayback,
+  restartPlayback,
+  isPlaying25D,
+  getPlaybackProgress,
   map3DRef,
   schedulePendingSeek3D,
   is3DReadyRef,
@@ -428,8 +440,8 @@ function useFlyoverPlaybackActions({
 
   const handleTogglePlay = useCallback(() => {
     if (renderMode === '3d') {
-      if (playback.progress >= 0.999) {
-        playback.seekTo(0);
+      if (getPlaybackProgress() >= 0.999) {
+        seekPlayback(0);
         void map3DRef.current?.restartFlyover();
         setIsPlaying3D(true);
         return;
@@ -437,18 +449,18 @@ function useFlyoverPlaybackActions({
       setIsPlaying3D(prev => !prev);
       return;
     }
-    playback.togglePlay();
-  }, [renderMode, playback, map3DRef, setIsPlaying3D]);
+    togglePlayPlayback();
+  }, [renderMode, getPlaybackProgress, seekPlayback, togglePlayPlayback, map3DRef, setIsPlaying3D]);
 
   const handleRestart = useCallback(() => {
     if (renderMode === '3d') {
-      playback.seekTo(0);
+      seekPlayback(0);
       void map3DRef.current?.restartFlyover();
       return;
     }
-    playback.restart();
+    restartPlayback();
     setForceCameraTick(t => t + 1);
-  }, [renderMode, playback, map3DRef, setForceCameraTick]);
+  }, [renderMode, seekPlayback, restartPlayback, map3DRef, setForceCameraTick]);
 
   const handleSlidingStart = useCallback(() => {
     wasPlayingBeforeScrubRef.current = isPlaying;
@@ -456,22 +468,22 @@ function useFlyoverPlaybackActions({
       setScrubbing3D(true);
       setIsPlaying3D(false);
     } else {
-      playback.pause();
+      pausePlayback();
     }
-  }, [isPlaying, renderMode, playback, setIsPlaying3D, setScrubbing3D]);
+  }, [isPlaying, renderMode, pausePlayback, setIsPlaying3D, setScrubbing3D]);
 
   const handleSeek = useCallback(
     (targetProgress: number) => {
       // During a 3D drag update only the JS progress (HUD/slider); the single native
       // seek is issued on sliding complete instead of rebuilding the polyline per tick.
-      playback.seekTo(targetProgress);
+      seekPlayback(targetProgress);
     },
-    [playback]
+    [seekPlayback]
   );
 
   const handleSlidingComplete = useCallback(
     (targetProgress: number) => {
-      playback.seekTo(targetProgress);
+      seekPlayback(targetProgress);
       if (renderMode === '3d') {
         setScrubbing3D(false);
         if (is3DReadyRef.current) {
@@ -488,11 +500,12 @@ function useFlyoverPlaybackActions({
       }
       setForceCameraTick(t => t + 1);
       if (wasPlayingBeforeScrubRef.current) {
-        playback.play();
+        playPlayback();
       }
     },
     [
-      playback,
+      seekPlayback,
+      playPlayback,
       renderMode,
       map3DRef,
       is3DReadyRef,
@@ -512,21 +525,24 @@ function useFlyoverPlaybackActions({
       setRenderMode('2.5d');
       setForceCameraTick(t => t + 1);
       if (resumeIn25D) {
-        playback.play();
+        playPlayback();
       }
       return;
     }
-    const resumeIn3D = playback.isPlaying;
-    playback.pause();
+    const resumeIn3D = isPlaying25D;
+    pausePlayback();
     set3DReady(false);
-    schedulePendingSeek3D(playback.progress, resumeIn3D);
+    schedulePendingSeek3D(getPlaybackProgress(), resumeIn3D);
     setIsPlaying3D(false);
     setRenderMode('3d');
   }, [
     canUse3D,
     renderMode,
     isPlaying3D,
-    playback,
+    isPlaying25D,
+    getPlaybackProgress,
+    pausePlayback,
+    playPlayback,
     schedulePendingSeek3D,
     set3DReady,
     setForceCameraTick,
@@ -773,6 +789,15 @@ export function FlyoverScreen() {
     loop: false,
     includeTraveledCoordinates: renderMode !== '3d'
   });
+  // Handlers depend on the stable callbacks, not the whole playback object (which is
+  // recreated on every progress tick and would churn every consumer callback/native prop).
+  const {
+    seekTo: seekPlayback,
+    pause: pausePlayback,
+    play: playPlayback,
+    togglePlay: togglePlayPlayback,
+    restart: restartPlayback
+  } = playback;
   const coordinates3D = useMemo(
     () => flyoverTrackTo3DCoordinates(playback.track.points),
     [playback.track.points]
@@ -792,20 +817,21 @@ export function FlyoverScreen() {
     is3DReadyRef,
     set3DReady,
     setScrubbing3D
-  } = use3DPlaybackBridge(playback, setIsPlaying3D, map3DRef);
+  } = use3DPlaybackBridge(seekPlayback, setIsPlaying3D, map3DRef);
 
   const latestBlurStateRef = useRef({
     renderMode,
     progress: playback.progress,
-    pause: playback.pause
+    pause: pausePlayback
   });
   useEffect(() => {
     latestBlurStateRef.current = {
       renderMode,
       progress: playback.progress,
-      pause: playback.pause
+      pause: pausePlayback
     };
-  }, [renderMode, playback.progress, playback.pause]);
+  }, [renderMode, playback.progress, pausePlayback]);
+  const getPlaybackProgress = useCallback(() => latestBlurStateRef.current.progress, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -843,7 +869,13 @@ export function FlyoverScreen() {
     setMapType25D,
     setCameraMode,
     setForceCameraTick,
-    playback,
+    seekPlayback,
+    pausePlayback,
+    playPlayback,
+    togglePlayPlayback,
+    restartPlayback,
+    isPlaying25D: playback.isPlaying,
+    getPlaybackProgress,
     map3DRef,
     schedulePendingSeek3D,
     is3DReadyRef,
@@ -866,11 +898,11 @@ export function FlyoverScreen() {
 
   const handleClose = useCallback(() => {
     setIsPlaying3D(false);
-    playback.pause();
+    pausePlayback();
     if (navigation.canGoBack()) {
       navigation.goBack();
     }
-  }, [navigation, playback]);
+  }, [navigation, pausePlayback]);
 
   const handleCycleCamera = useCallback(() => {
     if (renderMode === '3d') {
