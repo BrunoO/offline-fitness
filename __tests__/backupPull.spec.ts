@@ -346,7 +346,30 @@ describe('pullBackupNow (restore)', () => {
 
     expect(summary.restoredActivities).toBe(0);
     expect(summary.restoredActivityIds).toEqual([]);
-    expect(summary.errors.length).toBeGreaterThan(0);
+    expect(summary.errors).toEqual(['activity good.json: disk full']);
+  });
+
+  it('attributes a failed batch write to every activity in the batch', async () => {
+    mockTransport.getDavFile.mockImplementation(async (_config, ...segments) => {
+      const name = segments[segments.length - 1];
+      if (name === 'sync-state.json') {
+        return JSON.stringify({
+          activityMd5: { '1.json': 'a', '2.json': 'b', '3.json': 'c' },
+          streamMd5: {}
+        });
+      }
+      return JSON.stringify(makeActivity(name.replace(/\.json$/, '')));
+    });
+    mockStorage.getAllActivitiesKeys.mockResolvedValue([]);
+    mockStorage.storeMultiActivities.mockRejectedValueOnce(new Error('disk full'));
+
+    const summary = await pullBackupNow();
+
+    expect(summary.restoredActivities).toBe(0);
+    expect(summary.errors).toHaveLength(3);
+    expect(summary.errors.some(error => error.includes('activity 1.json: disk full'))).toBe(true);
+    expect(summary.errors.some(error => error.includes('activity 2.json: disk full'))).toBe(true);
+    expect(summary.errors.some(error => error.includes('activity 3.json: disk full'))).toBe(true);
   });
 
   it('writes restored activities in batches, not one storage call each', async () => {

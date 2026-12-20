@@ -798,17 +798,27 @@ async function pullBackup(
       summary.restoredActivityIds.push(activity.id);
     }
   };
+  const storeBatch = async (batch: Activity[]): Promise<void> => {
+    try {
+      await Storage.storeMultiActivities(batch);
+      recordStoredActivities(batch);
+    } catch (error) {
+      // Attribute a failed batch write to every activity it contained instead of
+      // charging the error to whichever download happened to trigger the flush.
+      const message = describeError(error);
+      for (const activity of batch) {
+        summary.errors.push(`activity ${activity.id}.json: ${message}`);
+      }
+    }
+  };
   const flushWrites = async (flushRemainder: boolean): Promise<void> => {
     while (pendingWrites.length >= ACTIVITY_BATCH_SIZE) {
       const batch = pendingWrites.splice(0, ACTIVITY_BATCH_SIZE);
       // eslint-disable-next-line no-await-in-loop -- sequential batch flush
-      await Storage.storeMultiActivities(batch); // NOSONAR - sequential batch flush
-      recordStoredActivities(batch);
+      await storeBatch(batch); // NOSONAR - sequential batch flush
     }
     if (flushRemainder && pendingWrites.length > 0) {
-      const batch = pendingWrites.splice(0);
-      await Storage.storeMultiActivities(batch);
-      recordStoredActivities(batch);
+      await storeBatch(pendingWrites.splice(0));
     }
   };
   await runWithConcurrency(remoteActivities, SYNC_CONCURRENCY, async name => {
@@ -841,11 +851,7 @@ async function pullBackup(
     activityDone += 1;
     onProgress?.({ phase: 'activities', done: activityDone, total: remoteActivities.length });
   });
-  try {
-    await flushWrites(true);
-  } catch (error) {
-    summary.errors.push(`activities: ${describeError(error)}`);
-  }
+  await flushWrites(true);
 
   const streamsFolder = new Directory(Paths.document, APP_CONFIG.STREAMS_FOLDER);
   if (!streamsFolder.exists) streamsFolder.create();

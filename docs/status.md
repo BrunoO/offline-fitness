@@ -1134,3 +1134,4 @@ A comprehensive code review was performed, covering technical debt, architecture
 
 - **Backup recovery hardening**:
   - Corrupt `sync-state.json` is now tolerated like a missing file on both phone push/pull and the desktop seeder: invalid JSON or structurally wrong fields are normalised to empty maps so a bad upload cannot wedge future syncs, and the next push/seeding run rebuilds a valid index (tests in `backupPull` and `desktopImport/seed`).
+  - Restore batch-storage failures now attribute the error to every activity in the failed `storeMultiActivities` batch (instead of one generic/wrong activity), and failed batches are not counted as restored.
