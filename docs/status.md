@@ -130,6 +130,11 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Delete failure surfacing, flyover scrub accessibility, and wall-clock elapsed timer**:
+  - Activity deletion now reports failure: `deleteActivity` returns `Promise<boolean>` (`false` when tombstone or local removal fails), DetailsScreen awaits it, purges stream files only after a successful delete, and shows a "Could not delete activity" alert otherwise.
+  - FlyoverControls accessibility: the sparkline is now a single 44 pt accessible `adjustable` scrub strip (tap maps `locationX` to progress; 5% increment/decrement actions; percentage `accessibilityValue`) with visual-only bars; the route slider is 44 pt tall with a percentage `accessibilityValue`.
+  - Recording live elapsed timer: `tickLiveStats` derives elapsed from wall clock minus tracked manual pause duration (`summarizePauses` + pause-clock state tracking / `meta.pauses` reconciliation in `useRecording`), so stalled/coalesced ticks or backgrounded recording no longer undercount until the next GPS fix while paused time stays excluded.
+
 - **Flyover header title removal**: the crowded 3D header row no longer renders the activity title (previously squeezed to `W...` next to five controls). The close button keeps the activity name in its accessibility label (`Close flyover: <title>`) and the bar exposes the header role; new `FlyoverHeader` tests assert the title text is gone and the labels/controls remain.
 
 - **Flyover & app review fix pass (2026-12-20)** — implemented the follow-ups from the code/device audit:
