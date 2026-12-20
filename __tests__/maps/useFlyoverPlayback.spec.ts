@@ -106,7 +106,7 @@ describe('useFlyoverPlayback', () => {
     });
 
     expect(result.current.progress).toBe(0.5);
-    expect(result.current.elapsedSeconds).toBe(10);
+    expect(result.current.elapsedSeconds).toBeCloseTo(10, 3);
     expect(result.current.currentPoint?.altitude).toBeCloseTo(150, 1);
     expect(result.current.completedDistanceMeters).toBeGreaterThan(0);
 
@@ -372,5 +372,36 @@ describe('useFlyoverPlayback', () => {
     // Because progress is distance-paced, 25% and 75% are cleanly at 25% and 75% of longitude span
     expect(lonAt25).toBeCloseTo(5.005, 3);
     expect(lonAt75).toBeCloseTo(5.015, 3);
+  });
+
+  it('reports recorded elapsed time on variable-pace tracks and round-trips seekToTime', () => {
+    // 1 km in 100 s, 30-minute cafe stop across <1 m, then 1 km in 100 s.
+    const streamWithPause: ActivityStream = {
+      coordinates: [
+        { latitude: 45.0, longitude: 5.0 },
+        { latitude: 45.0, longitude: 5.01 },
+        { latitude: 45.0, longitude: 5.01001 },
+        { latitude: 45.0, longitude: 5.02 }
+      ],
+      altitude: [100, 120, 120, 140],
+      time: [0, 100, 1900, 2000]
+    };
+
+    const { result } = renderHook(() => useFlyoverPlayback(streamWithPause));
+
+    // 25% of distance is halfway through the first hour-less 100 s leg -> ~50 s,
+    // not 25% of the 2000 s total (500 s).
+    act(() => {
+      result.current.seekTo(0.25);
+    });
+    const elapsedAtQuarter = result.current.elapsedSeconds;
+    expect(elapsedAtQuarter).toBeGreaterThan(40);
+    expect(elapsedAtQuarter).toBeLessThan(60);
+
+    // Seeking back by recorded time lands at the same distance progress.
+    act(() => {
+      result.current.seekToTime(elapsedAtQuarter);
+    });
+    expect(result.current.progress).toBeCloseTo(0.25, 3);
   });
 });

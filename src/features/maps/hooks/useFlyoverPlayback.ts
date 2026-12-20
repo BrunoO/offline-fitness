@@ -151,7 +151,6 @@ export function useFlyoverPlayback(
 
   const totalDurationSeconds = track.totalDuration;
   const totalDistanceMeters = track.totalDistance;
-  const elapsedSeconds = progress * totalDurationSeconds;
 
   const currentPoint = useMemo(() => {
     if (track.points.length === 0) {
@@ -161,8 +160,13 @@ export function useFlyoverPlayback(
       return getFlyoverPointAtProgress(track, progress);
     }
     const startTime = track.points[0].time;
-    return getFlyoverPointAtTime(track, startTime + elapsedSeconds);
-  }, [track, totalDistanceMeters, progress, elapsedSeconds]);
+    return getFlyoverPointAtTime(track, startTime + progress * totalDurationSeconds);
+  }, [track, totalDistanceMeters, progress, totalDurationSeconds]);
+
+  // Progress is a distance fraction; elapsed time must come from the recorded point time
+  // (a cafe stop early in a ride makes progress * totalDuration wildly wrong).
+  const startTimeSeconds = track.points[0]?.time ?? 0;
+  const elapsedSeconds = currentPoint ? Math.max(0, currentPoint.time - startTimeSeconds) : 0;
 
   const traveledCoordinates = useMemo(
     () => (includeTraveledCoordinates ? deriveTraveledCoordinates(track, currentPoint) : []),
@@ -210,9 +214,19 @@ export function useFlyoverPlayback(
         seekTo(PROGRESS_START);
         return;
       }
+      const startTime = track.points[0]?.time ?? 0;
+      const point = getFlyoverPointAtTime(track, startTime + timeSeconds);
+      if (!point) {
+        seekTo(PROGRESS_START);
+        return;
+      }
+      if (totalDistanceMeters > 0) {
+        seekTo(point.distance / totalDistanceMeters);
+        return;
+      }
       seekTo(timeSeconds / totalDurationSeconds);
     },
-    [totalDurationSeconds, seekTo]
+    [track, totalDistanceMeters, totalDurationSeconds, seekTo]
   );
 
   const setSpeed = useCallback((multiplier: number) => {
