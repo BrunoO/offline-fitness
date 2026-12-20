@@ -158,35 +158,63 @@ function useLoadedFlyoverStream(
   const [isLoading, setIsLoading] = useState<boolean>(Boolean(activityId));
 
   const activity = activityId ? globalActivities.find(a => a.id === activityId) : undefined;
+  const generationRef = useRef(0);
+  const inFlightActivityIdRef = useRef<string | null>(null);
+  const loadedActivityIdRef = useRef<string | null>(null);
+
+  // Invalidate any in-flight load when the requested activity changes or the screen unmounts.
+  useEffect(() => {
+    return () => {
+      generationRef.current += 1;
+    };
+  }, [activityId]);
 
   useEffect(() => {
     if (!activityId) {
+      inFlightActivityIdRef.current = null;
+      loadedActivityIdRef.current = null;
       setLoadedStream(null);
       setIsLoading(false);
       return;
     }
     if (!activity) {
+      if (globalActivities.length === 0) {
+        // Activities are still loading from storage on a cold open: stay in the loading
+        // state instead of flashing "No GPS Track Data".
+        setIsLoading(true);
+        return;
+      }
+      inFlightActivityIdRef.current = null;
+      loadedActivityIdRef.current = null;
       setLoadedStream(null);
       setIsLoading(false);
       return;
     }
-    let active = true;
+    if (
+      loadedActivityIdRef.current === activityId ||
+      inFlightActivityIdRef.current === activityId
+    ) {
+      return;
+    }
+    inFlightActivityIdRef.current = activityId;
+    const generation = generationRef.current;
     setIsLoading(true);
     void loadStreamForActivity(activity)
       .then(result => {
-        if (!active) return;
+        if (generationRef.current !== generation) return;
+        inFlightActivityIdRef.current = null;
+        loadedActivityIdRef.current = activityId;
         setLoadedStream(result ?? null);
         setIsLoading(false);
       })
       .catch(() => {
-        if (!active) return;
+        if (generationRef.current !== generation) return;
+        inFlightActivityIdRef.current = null;
+        loadedActivityIdRef.current = activityId;
         setLoadedStream(null);
         setIsLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [activityId, activity]);
+  }, [activityId, activity, globalActivities.length]);
 
   const fallbackStream = useMemo(() => {
     if (activityId || !routeCoordinates || routeCoordinates.length < 2) return null;
