@@ -498,6 +498,62 @@ export function useRecording(): UseRecordingResult {
     let stateSubscription: { remove: () => void } | null = null;
     let locationSubscription: { remove: () => void } | null = null;
 
+    const applyResumedSessionMeta = async (
+      nextState: RecordingState,
+      eventGeneration: number
+    ): Promise<void> => {
+      if (nextState.sessionId === undefined) return;
+      try {
+        const meta = await GpsTracker.getSessionMeta(nextState.sessionId);
+        // A newer pause/resume/stop event superseded this fetch; its pause clock is
+        // already tracked by applyPauseClockState and must not be overwritten.
+        if (eventGeneration !== stateEventGenerationRef.current) return;
+        const lowResourceSession = meta.capture.lowPowerMode === true;
+        isLowResourceModeRef.current = lowResourceSession;
+        setIsLowResourceMode(lowResourceSession);
+        setActiveProfile(meta.profile);
+        const pauseClock = summarizePauses(meta.pauses);
+        if (pauseClock.openStartMs === null) {
+          pausedDurationMsRef.current = pauseClock.completedMs;
+          pauseStartedAtRef.current = null;
+        }
+        if (
+          shouldAttachHeartRateToCapture(
+            meta.capture,
+            heartRateService.getState().connectionState === 'connected'
+          )
+        ) {
+          heartRateService.attachRecording(meta);
+        }
+      } catch (cause: unknown) {
+        simpleLogger.error('Could not re-attach session on resume', cause);
+      }
+    };
+
+    // A stop triggered from outside the app (e.g. the notification's "Stop" button)
+    // still moves the session to stopped-unsaved, but the hook never called
+    // GpsTracker.stopRecording(), so the summary is missing. Load it from disk via
+    // replaySession so the LastSessionCard shows real distance/duration and the
+    // dev-only shadow comparison works.
+    const loadExternalStoppedSession = async (
+      stoppedSessionId: string,
+      eventGeneration: number
+    ): Promise<void> => {
+      heartRateService.detachRecording();
+      try {
+        const loaded = await loadStoppedSessionData(stoppedSessionId, summaryRef.current);
+        if (eventGeneration !== stateEventGenerationRef.current) return;
+        setActiveProfile(loaded.meta.profile);
+        if (summaryRef.current === null) {
+          setSummary(loaded.summary);
+        }
+        setSplits(loaded.splits);
+        setHeartRateSummary(loaded.heartRateSummary);
+      } catch (cause: unknown) {
+        simpleLogger.error('Could not load the stopped session', cause);
+      }
+    };
+
     const handleExternalStateChange = async (
       nextState: RecordingState,
       eventGeneration: number
@@ -508,60 +564,18 @@ export function useRecording(): UseRecordingResult {
         return;
       }
       if (nextState.phase === 'recording' && nextState.sessionId !== undefined) {
-        try {
-          const meta = await GpsTracker.getSessionMeta(nextState.sessionId);
-          // A newer pause/resume/stop event superseded this fetch; its pause clock is
-          // already tracked by applyPauseClockState and must not be overwritten.
-          if (eventGeneration !== stateEventGenerationRef.current) return;
-          const lowResourceSession = meta.capture.lowPowerMode === true;
-          isLowResourceModeRef.current = lowResourceSession;
-          setIsLowResourceMode(lowResourceSession);
-          setActiveProfile(meta.profile);
-          const pauseClock = summarizePauses(meta.pauses);
-          if (pauseClock.openStartMs === null) {
-            pausedDurationMsRef.current = pauseClock.completedMs;
-            pauseStartedAtRef.current = null;
-          }
-          if (
-            shouldAttachHeartRateToCapture(
-              meta.capture,
-              heartRateService.getState().connectionState === 'connected'
-            )
-          ) {
-            heartRateService.attachRecording(meta);
-          }
-        } catch (cause: unknown) {
-          simpleLogger.error('Could not re-attach session on resume', cause);
-        }
+        await applyResumedSessionMeta(nextState, eventGeneration);
         return;
       }
-      // A stop triggered from outside the app (e.g. the notification's
-      // "Stop" button) still moves the session to stopped-unsaved, but the
-      // hook never called GpsTracker.stopRecording(), so the summary is
-      // missing. Load it from disk via replaySession so the LastSessionCard
-      // shows real distance/duration and the dev-only shadow comparison works.
       const stoppedSessionId = resolveExternalStoppedSessionId(
         nextState,
         summaryRef.current !== null,
         isStoppingRef.current
       );
       if (stoppedSessionId !== null) {
-        heartRateService.detachRecording();
-        try {
-          const loaded = await loadStoppedSessionData(stoppedSessionId, summaryRef.current);
-          if (eventGeneration !== stateEventGenerationRef.current) return;
-          setActiveProfile(loaded.meta.profile);
-          if (summaryRef.current === null) {
-            setSummary(loaded.summary);
-          }
-          setSplits(loaded.splits);
-          setHeartRateSummary(loaded.heartRateSummary);
-        } catch (cause: unknown) {
-          simpleLogger.error('Could not load the stopped session', cause);
-        }
+        await loadExternalStoppedSession(stoppedSessionId, eventGeneration);
       }
     };
-
     try {
       stateSubscription = gpsTrackerEvents.addStateListener(nextState => {
         stateEventGenerationRef.current += 1;
