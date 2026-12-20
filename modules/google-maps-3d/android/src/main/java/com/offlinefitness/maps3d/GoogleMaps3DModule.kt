@@ -48,6 +48,10 @@ class GoogleMaps3DModule : Module() {
         view.setCameraRange(cameraRange)
       }
 
+      Prop("customPoseKey") { view: GoogleMap3DContainer, customPoseKey: String? ->
+        view.setCustomPoseKey(customPoseKey)
+      }
+
       Prop("customCameraMode") { view: GoogleMap3DContainer, customCameraMode: Boolean? ->
         view.setCustomCameraMode(customCameraMode == true)
       }

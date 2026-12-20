@@ -243,6 +243,7 @@ interface FlyoverMapBodyProps {
   cameraTilt: number;
   cameraRange: number;
   customCameraMode: boolean;
+  customPoseKey: string;
   mapMode3D: Map3DModeType;
   initialProgress3D?: number;
   mapType25D: MapType;
@@ -272,6 +273,7 @@ function FlyoverMapBody({
   cameraTilt,
   cameraRange,
   customCameraMode,
+  customPoseKey,
   mapMode3D,
   initialProgress3D,
   mapType25D,
@@ -320,6 +322,7 @@ function FlyoverMapBody({
           cameraTilt={cameraTilt}
           cameraRange={cameraRange}
           customCameraMode={customCameraMode}
+          customPoseKey={customPoseKey}
           mapMode={mapMode3D}
           initialProgress={initialProgress3D}
           smoothingToleranceMeters={0}
@@ -1057,6 +1060,7 @@ export function FlyoverScreen() {
         cameraTilt={camera3D.tilt}
         cameraRange={camera3D.range}
         customCameraMode={cameraPreset3D === 'custom'}
+        customPoseKey={route.key}
         mapMode3D={mapMode3D}
         initialProgress3D={initialProgress3D}
         mapType25D={mapType25D}

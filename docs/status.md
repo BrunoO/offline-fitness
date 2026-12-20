@@ -130,6 +130,14 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Custom 3D flyover camera completion**:
+  - Custom heading is now authoritative: captured heading is kept through frame smoothing and `resetCameraFraming`/`snapCameraToCurrentDistance` instead of decaying toward the route direction.
+  - Capture is gated on map/track readiness and not during the intro glide or finish orbit: selecting Custom during the dive defers capture to dive end (without capturing the orbital view); leaving custom during the dive lets the dive finish into the selected preset; selection before map/track readiness is resolved after track apply.
+  - Custom pose is cached per screen (`customPoseKey = route.key` + track signature) so switching 3D→2.5D→3D restores framing; track replacement preserves a captured custom pose and re-anchors it; a new screen clears stale cached pose. Captures also commit on map touch-up while paused custom.
+  - Replay/seek/restart after completion preserve the existing custom pose instead of snapshotting the finish orbit.
+  - Center altitude offset and altitude mode are captured/restored alongside tilt, range, roll, heading, and pan; camera center altitude follows the track with the captured offset.
+  - JS bridge/types pass `customPoseKey`; `GoogleMap3DFlyover` forwards it; no behavior change for presets.
+
 - **Flyover derived preset & lifecycle cleanup**:
   - Auto 3D camera preset is derived during render (`useMemo`) with a keyed manual override instead of `useState`+`useEffect`, so the first 3D frame gets the relief-optimal preset; removed the unused `activityType` parameter from `resolveOptimalCameraPreset` (tests updated).
   - 2.5D camera mode is now typed `Flyover25DCameraMode = Exclude<FlyoverCameraMode, 'custom'>` in the renderer/screen, so custom framing cannot silently degrade to follow.
