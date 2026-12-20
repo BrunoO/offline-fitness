@@ -163,7 +163,28 @@ class GoogleMap3DContainer(
   private var glideProgress: Double = 0.0
 
   private val orbitAnimationEndListener = OnCameraAnimationEndListener {
+    val completedNaturally = isOrbitingFinish
     isOrbitingFinish = false
+    if (completedNaturally && CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(
+        isCustomMode = isCustomCameraMode,
+        pendingCapture = pendingCustomCapture,
+        isOrbitingFinish = isOrbitingFinish
+      )
+    ) {
+      // Finish-orbit completed after the user selected Custom mid-orbit: capture the
+      // deferred pose now that the animation is over and getCamera() is stable.
+      mainHandler.post {
+        if (isDestroyed) return@post
+        if (CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(
+            isCustomMode = isCustomCameraMode,
+            pendingCapture = pendingCustomCapture,
+            isOrbitingFinish = isOrbitingFinish
+          )
+        ) {
+          captureCustomCameraPose()
+        }
+      }
+    }
   }
 
   private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
@@ -625,6 +646,15 @@ class GoogleMap3DContainer(
       if (isCustomCameraMode && !isCompleted) {
         if (canCaptureCustomPoseNow()) {
           captureCustomCameraPose()
+        } else if (CustomCameraPoseRules.shouldClearPendingOnDiveInterrupt(
+            isCustomMode = isCustomCameraMode,
+            hasCapturedPose = hasCapturedCustomPose,
+            isInitialGliding = isInitialGliding
+          )
+        ) {
+          // Play interrupts the intro dive before a custom pose existed: do not freeze a
+          // mid-dive/orbital pose; the next pause/play boundary captures the live view.
+          pendingCustomCapture = false
         } else if (!isInitialGliding && !isOrbitingFinish) {
           pendingCustomCapture = true
         }
@@ -1454,6 +1484,14 @@ class GoogleMap3DContainer(
       smoothedHeadingDegrees = glideHeadingAt(t)
       hasSmoothedHeading = true
       renderedCenterAltitude = glideTargetPoint?.altitude ?: renderedCenterAltitude
+      if (CustomCameraPoseRules.shouldClearPendingOnDiveInterrupt(
+          isCustomMode = isCustomCameraMode,
+          hasCapturedPose = hasCapturedCustomPose,
+          isInitialGliding = isInitialGliding
+        )
+      ) {
+        pendingCustomCapture = false
+      }
     }
     stopInitialGlide()
     stopFinishOrbit()

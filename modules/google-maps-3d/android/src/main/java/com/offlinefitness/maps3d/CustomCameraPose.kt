@@ -73,5 +73,11 @@ internal object CustomCameraPoseRules {
     isInitialGliding: Boolean
   ): Boolean = isCustomMode && !hasCapturedPose && isInitialGliding
 
+  fun shouldCaptureDeferredAtOrbitEnd(
+    isCustomMode: Boolean,
+    pendingCapture: Boolean,
+    isOrbitingFinish: Boolean
+  ): Boolean = isCustomMode && pendingCapture && !isOrbitingFinish
+
   fun normalizeRoll(degrees: Double): Double = ((degrees % 360.0) + 360.0) % 360.0
 }

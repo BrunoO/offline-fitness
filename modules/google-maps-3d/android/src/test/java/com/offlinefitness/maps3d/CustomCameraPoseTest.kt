@@ -72,6 +72,11 @@ class CustomCameraPoseTest {
     assertFalse(CustomCameraPoseRules.shouldClearPendingOnDiveInterrupt(true, true, true))
     assertFalse(CustomCameraPoseRules.shouldClearPendingOnDiveInterrupt(false, false, true))
     assertFalse(CustomCameraPoseRules.shouldClearPendingOnDiveInterrupt(true, false, false))
+
+    assertTrue(CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(true, true, false))
+    assertFalse(CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(true, true, true))
+    assertFalse(CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(true, false, false))
+    assertFalse(CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(false, true, false))
   }
 
   @Test
