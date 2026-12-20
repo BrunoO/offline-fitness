@@ -656,12 +656,26 @@ class GoogleMap3DContainer(
         }
       }
       if (isCompleted) {
+        val captureReplayStart = CustomCameraPoseRules.shouldCaptureAtReplayStart(
+          isCustomMode = isCustomCameraMode,
+          hasCapturedPose = hasCapturedCustomPose,
+          isCompleted = isCompleted
+        )
+        // Replay interrupts any finish orbit; stop it before snapping/capturing so an
+        // orbit-end deferred capture cannot race the restart.
+        stopFinishOrbit()
         currentDistanceMeters = 0.0
         isCompleted = false
         resetCameraFraming()
         rebuildTraveledPolylineAtDistance(0.0)
         snapCameraToCurrentDistance()
         emitProgress(0.0)
+        if (captureReplayStart) {
+          // A pending Custom selection from the interrupted orbit is resolved at the
+          // trailhead instead of staying armed for a later orbit end.
+          pendingCustomCapture = false
+          captureCustomCameraPose()
+        }
       }
       if (!isAnimating) {
         resumeFlyoverFromCurrentDistance()

@@ -77,6 +77,11 @@ class CustomCameraPoseTest {
     assertFalse(CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(true, true, true))
     assertFalse(CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(true, false, false))
     assertFalse(CustomCameraPoseRules.shouldCaptureDeferredAtOrbitEnd(false, true, false))
+
+    assertTrue(CustomCameraPoseRules.shouldCaptureAtReplayStart(true, false, true))
+    assertFalse(CustomCameraPoseRules.shouldCaptureAtReplayStart(false, false, true))
+    assertFalse(CustomCameraPoseRules.shouldCaptureAtReplayStart(true, true, true))
+    assertFalse(CustomCameraPoseRules.shouldCaptureAtReplayStart(true, false, false))
   }
 
   @Test
