@@ -52,6 +52,8 @@ internal object FlyoverMath {
       val lat = (entry["latitude"] as? Number)?.toDouble() ?: continue
       val lon = (entry["longitude"] as? Number)?.toDouble() ?: continue
       if (!lat.isFinite() || !lon.isFinite()) continue
+      // Reject out-of-range coordinates before they reach the Maps SDK constructor.
+      if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) continue
       val alt = (entry["altitude"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
       val point = TrackPoint(latitude = lat, longitude = lon, altitude = alt)
       val prev = lastKept
@@ -209,6 +211,21 @@ internal object FlyoverMath {
     return ((normalizeBearing(toDeg) - normalizeBearing(fromDeg) + 540.0) % 360.0) - 180.0
   }
 
+  /** Wraps a longitude to [-180, 180). */
+  fun normalizeLongitude(longitudeDegrees: Double): Double {
+    val wrapped = ((longitudeDegrees + 180.0) % 360.0 + 360.0) % 360.0
+    return wrapped - 180.0
+  }
+
+  /**
+   * Interpolates longitude along the shortest way around the globe, so a segment
+   * crossing the antimeridian (e.g. 179.999 -> -179.999) does not sweep through 0°.
+   */
+  fun interpolateLongitude(fromDeg: Double, toDeg: Double, fraction: Double): Double {
+    val delta = shortestSignedAngularDelta(0.0, toDeg - fromDeg)
+    return normalizeLongitude(fromDeg + delta * fraction)
+  }
+
   data class CameraReactiveTargets(
     val tiltDegrees: Double,
     val rangeMeters: Double,
@@ -344,19 +361,25 @@ internal object FlyoverMath {
     val startIdx = currentSegmentIndex.coerceIn(0, track.lastIndex)
 
     var bestTilt = proposedTiltDegrees
-    var lastEvaluatedDist = Double.POSITIVE_INFINITY
+    var cursor = startIdx
 
-    for (i in startIdx downTo 0) {
-      val ptDist = trackDistances[i]
+    while (cursor >= 0) {
+      val ptDist = trackDistances[cursor]
       val arcBehind = currentDistanceMeters - ptDist
       if (arcBehind > maxTrackLookBack) break
-      if (arcBehind < SIGHTLINE_MIN_DISTANCE_METERS || lastEvaluatedDist - ptDist < SIGHTLINE_SAMPLE_STEP_METERS) {
+      if (arcBehind < SIGHTLINE_MIN_DISTANCE_METERS) {
+        // Jump straight to the first point at least the minimum distance behind the target.
+        cursor = lastIndexAtOrBelow(
+          trackDistances = trackDistances,
+          targetDistance = currentDistanceMeters - SIGHTLINE_MIN_DISTANCE_METERS,
+          fromIndex = 0,
+          toIndex = cursor
+        )
         continue
       }
-      lastEvaluatedDist = ptDist
 
       val required = evaluateSightlineObstructionTilt(
-        candidatePoint = track[i],
+        candidatePoint = track[cursor],
         targetPoint = targetPoint,
         targetAltitudeMeters = targetAltitudeMeters,
         backBearing = backBearing,
@@ -366,10 +389,41 @@ internal object FlyoverMath {
       if (required < bestTilt) {
         bestTilt = required
       }
+
+      // Stride by arc distance with a binary search instead of visiting every track point.
+      cursor = lastIndexAtOrBelow(
+        trackDistances = trackDistances,
+        targetDistance = ptDist - SIGHTLINE_SAMPLE_STEP_METERS,
+        fromIndex = 0,
+        toIndex = cursor - 1
+      )
     }
 
     val floor = min(proposedTiltDegrees, MIN_REACTIVE_TILT_DEGREES)
     return bestTilt.coerceIn(floor, proposedTiltDegrees)
+  }
+
+  /** Largest index in [fromIndex, toIndex] whose cumulative distance is <= targetDistance, or -1. */
+  private fun lastIndexAtOrBelow(
+    trackDistances: DoubleArray,
+    targetDistance: Double,
+    fromIndex: Int,
+    toIndex: Int
+  ): Int {
+    if (toIndex < fromIndex || fromIndex < 0 || toIndex >= trackDistances.size) return -1
+    var low = fromIndex
+    var high = toIndex
+    var result = -1
+    while (low <= high) {
+      val mid = (low + high) ushr 1
+      if (trackDistances[mid] <= targetDistance) {
+        result = mid
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
+    }
+    return result
   }
 
   private fun isValidSightlineInput(

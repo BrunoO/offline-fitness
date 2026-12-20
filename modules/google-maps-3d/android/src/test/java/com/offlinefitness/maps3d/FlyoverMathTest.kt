@@ -1,11 +1,39 @@
 package com.offlinefitness.maps3d
 
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FlyoverMathTest {
+
+  @Test
+  fun parseTrackPoints_rejectsOutOfRangeCoordinates() {
+    val raw = listOf(
+      mapOf("latitude" to 45.0, "longitude" to 6.0, "altitude" to 500.0),
+      mapOf("latitude" to 91.0, "longitude" to 6.0, "altitude" to 500.0),
+      mapOf("latitude" to 45.0, "longitude" to -181.0, "altitude" to 500.0),
+      mapOf("latitude" to 45.001, "longitude" to 6.0, "altitude" to 510.0)
+    )
+
+    val parsed = FlyoverMath.parseTrackPoints(raw)
+    assertEquals(2, parsed.size)
+    assertEquals(45.0, parsed[0].latitude, 1e-9)
+    assertEquals(45.001, parsed[1].latitude, 1e-9)
+  }
+
+  @Test
+  fun interpolateLongitude_usesShortestPathAcrossAntimeridian() {
+    val midpoint = FlyoverMath.interpolateLongitude(179.999, -179.999, 0.5)
+    assertTrue("Expected near +-180, got $midpoint", abs(abs(midpoint) - 180.0) < 0.01)
+
+    val quarter = FlyoverMath.interpolateLongitude(179.999, -179.999, 0.25)
+    assertTrue("Expected east of 179.999, got $quarter", quarter > 179.999)
+
+    assertEquals(5.005, FlyoverMath.interpolateLongitude(5.0, 5.01, 0.5), 1e-9)
+    assertEquals(-180.0, FlyoverMath.normalizeLongitude(180.0), 1e-9)
+  }
 
   @Test
   fun parseTrackPoints_filtersInvalidAndDeduplicatesClosePoints() {

@@ -13,6 +13,7 @@ import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactContext
 import com.google.android.gms.maps3d.GoogleMap3D
 import com.google.android.gms.maps3d.Map3DView
+import com.google.android.gms.maps3d.OnCameraAnimationEndListener
 import com.google.android.gms.maps3d.OnMap3DViewReadyCallback
 import com.google.android.gms.maps3d.model.AltitudeMode
 import com.google.android.gms.maps3d.model.Camera
@@ -127,6 +128,11 @@ class GoogleMap3DContainer(
   private var glideStartRange: Double = INITIAL_OVERVIEW_RANGE_METERS
   private var glideEndRange: Double = DEFAULT_CAMERA_RANGE
   private var glideEndTilt: Double = DEFAULT_CAMERA_TILT
+  private var glideProgress: Double = 0.0
+
+  private val orbitAnimationEndListener = OnCameraAnimationEndListener {
+    isOrbitingFinish = false
+  }
 
   private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
     onAnimationFrame(frameTimeNanos)
@@ -215,6 +221,8 @@ class GoogleMap3DContainer(
     if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
       if (isInitialGliding) {
         stopInitialGlide()
+        // Settle at the start position instead of freezing at orbital altitude.
+        snapCameraToCurrentDistance()
       }
       if (isOrbitingFinish) {
         stopFinishOrbit()
@@ -432,7 +440,8 @@ class GoogleMap3DContainer(
   }
 
   fun setStrokeWidth(width: Double?) {
-    val nextWidth = (width ?: DEFAULT_STROKE_WIDTH).coerceIn(1.0, 64.0)
+    val rawWidth = width?.takeIf { it.isFinite() } ?: DEFAULT_STROKE_WIDTH
+    val nextWidth = rawWidth.coerceIn(1.0, 64.0)
     if (nextWidth == strokeWidthPx) return
     strokeWidthPx = nextWidth
     if (traveledPolylines.isNotEmpty() || recentChunkPolylines.isNotEmpty()) {
@@ -472,20 +481,25 @@ class GoogleMap3DContainer(
   }
 
   fun setSpeedMultiplier(multiplier: Double?) {
-    val next = (multiplier ?: DEFAULT_SPEED_MULTIPLIER).coerceIn(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER)
-    speedMultiplier = next
+    val raw = multiplier?.takeIf { it.isFinite() } ?: DEFAULT_SPEED_MULTIPLIER
+    speedMultiplier = raw.coerceIn(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER)
   }
 
   fun setBaseSpeedMps(speedMps: Double?) {
-    val next = (speedMps ?: BASE_FLYOVER_SPEED_MPS).coerceIn(MIN_BASE_SPEED_MPS, MAX_BASE_SPEED_MPS)
-    baseSpeedMps = next
+    val raw = speedMps?.takeIf { it.isFinite() } ?: BASE_FLYOVER_SPEED_MPS
+    baseSpeedMps = raw.coerceIn(MIN_BASE_SPEED_MPS, MAX_BASE_SPEED_MPS)
   }
 
   fun setCameraTilt(tilt: Double?) {
-    val next = (tilt ?: DEFAULT_CAMERA_TILT).coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES)
+    val raw = tilt?.takeIf { it.isFinite() } ?: DEFAULT_CAMERA_TILT
+    val next = raw.coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES)
     configuredCameraTilt = next
     if (isCustomCameraMode || next == cameraTilt) return
     cameraTilt = next
+    if (isInitialGliding) {
+      glideEndTilt = next
+      return
+    }
     if (!isAnimating && googleMap3D != null && currentTrack.size >= 2) {
       renderedTilt = next
       snapCameraToCurrentDistance()
@@ -493,10 +507,15 @@ class GoogleMap3DContainer(
   }
 
   fun setCameraRange(range: Double?) {
-    val next = (range ?: DEFAULT_CAMERA_RANGE).coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+    val raw = range?.takeIf { it.isFinite() } ?: DEFAULT_CAMERA_RANGE
+    val next = raw.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
     configuredCameraRange = next
     if (isCustomCameraMode || next == cameraRange) return
     cameraRange = next
+    if (isInitialGliding) {
+      glideEndRange = next
+      return
+    }
     if (!isAnimating && googleMap3D != null && currentTrack.size >= 2) {
       renderedRange = next
       snapCameraToCurrentDistance()
@@ -603,6 +622,7 @@ class GoogleMap3DContainer(
   }
 
   fun seekTo(progressPercent: Double) {
+    if (!progressPercent.isFinite()) return
     val clamped = progressPercent.coerceIn(0.0, 100.0)
     mainHandler.post {
       if (isDestroyed) return@post
@@ -636,6 +656,9 @@ class GoogleMap3DContainer(
     pauseAnimationInternal()
     clearTraveledPolylines()
     clearMilestoneMarkers()
+    // A new track invalidates any user pan/roll captured on the previous route.
+    customCameraPanOffset = FlyoverMath.ZERO_CAMERA_PAN_OFFSET
+    cameraRoll = 0.0
 
     if (points.size < 2) {
       fullTrackLatLng = emptyList()
@@ -891,6 +914,7 @@ class GoogleMap3DContainer(
     glideEndRange = renderedRange
     glideEndTilt = renderedTilt
     glideStartTimeNanos = 0L
+    glideProgress = 0.0
     isInitialGliding = true
     clearMilestoneMarkers()
     try {
@@ -916,6 +940,7 @@ class GoogleMap3DContainer(
     val wasGliding = isInitialGliding
     isInitialGliding = false
     glideStartTimeNanos = 0L
+    glideProgress = 0.0
     glideTargetPoint = null
     Choreographer.getInstance().removeFrameCallback(initialGlideCallback)
     if (wasGliding && !isDestroyed) {
@@ -928,6 +953,35 @@ class GoogleMap3DContainer(
     }
   }
 
+  private fun glideEase(t: Double): Double {
+    return if (t < 0.5) {
+      2.0 * t * t
+    } else {
+      val k = -2.0 * t + 2.0
+      1.0 - (k * k) / 2.0
+    }
+  }
+
+  private fun glideApproachEased(t: Double): Double {
+    val approachRaw = ((t - INITIAL_TILT_START_FRACTION) / (1.0 - INITIAL_TILT_START_FRACTION))
+      .coerceIn(0.0, 1.0)
+    return approachRaw * approachRaw * (3.0 - 2.0 * approachRaw)
+  }
+
+  private fun glideRangeAt(t: Double): Double {
+    val eased = glideEase(t)
+    val logStart = ln(glideStartRange)
+    val logEnd = ln(glideEndRange)
+    return exp(logStart + (logEnd - logStart) * eased)
+  }
+
+  private fun glideTiltAt(t: Double): Double =
+    INITIAL_OVERVIEW_TILT_DEGREES +
+      (glideEndTilt - INITIAL_OVERVIEW_TILT_DEGREES) * glideApproachEased(t)
+
+  private fun glideHeadingAt(t: Double): Double =
+    normalizeBearing(shortestSignedAngularDelta(0.0, glideHeadingDegrees) * glideApproachEased(t))
+
   private fun onInitialGlideFrame(frameTimeNanos: Long) {
     if (isDestroyed || !isInitialGliding) return
     val map = googleMap3D ?: return
@@ -937,25 +991,15 @@ class GoogleMap3DContainer(
     }
     val elapsedMs = (frameTimeNanos - glideStartTimeNanos) / 1_000_000.0
     val t = (elapsedMs / INITIAL_FLY_TO_DURATION_MS.toDouble()).coerceIn(0.0, 1.0)
+    glideProgress = t
     // Quadratic ease-in-out keeps the full-Earth view visible at the start and decelerates
     // smoothly into the starting point without rushing the final approach.
-    val eased = if (t < 0.5) {
-      2.0 * t * t
-    } else {
-      val k = -2.0 * t + 2.0
-      1.0 - (k * k) / 2.0
-    }
-    val logStart = ln(glideStartRange)
-    val logEnd = ln(glideEndRange)
-    val currentRange = exp(logStart + (logEnd - logStart) * eased)
+    val currentRange = glideRangeAt(t)
     // Stay North-up (0 deg heading) and straight down (0 deg tilt) during orbital descent so
     // the Earth is oriented naturally, then smoothly rotate and pitch into the starting trail
     // during the final 35% of the approach.
-    val approachRaw = ((t - INITIAL_TILT_START_FRACTION) / (1.0 - INITIAL_TILT_START_FRACTION)).coerceIn(0.0, 1.0)
-    val approachEased = approachRaw * approachRaw * (3.0 - 2.0 * approachRaw)
-    val currentTilt = INITIAL_OVERVIEW_TILT_DEGREES + (glideEndTilt - INITIAL_OVERVIEW_TILT_DEGREES) * approachEased
-    val headingDelta = shortestSignedAngularDelta(0.0, glideHeadingDegrees)
-    val currentHeading = normalizeBearing(headingDelta * approachEased)
+    val currentTilt = glideTiltAt(t)
+    val currentHeading = glideHeadingAt(t)
 
     try {
       map.setCamera(buildCamera(target, currentHeading, currentTilt, currentRange))
@@ -990,11 +1034,16 @@ class GoogleMap3DContainer(
     )
     try {
       isOrbitingFinish = true
+      map.setCameraAnimationEndListener(orbitAnimationEndListener)
       map.flyCameraAround(
         FlyAroundOptions(orbitCamera, FINISH_ORBIT_DURATION_MS, FINISH_ORBIT_ROUNDS)
       )
     } catch (e: Exception) {
       isOrbitingFinish = false
+      try {
+        map.setCameraAnimationEndListener(null)
+      } catch (_: Exception) {
+      }
       Log.w(TAG, "Finish orbit warning", e)
     }
   }
@@ -1004,6 +1053,7 @@ class GoogleMap3DContainer(
     isOrbitingFinish = false
     try {
       googleMap3D?.stopCameraAnimation()
+      googleMap3D?.setCameraAnimationEndListener(null)
     } catch (e: Exception) {
       Log.w(TAG, "Error stopping finish orbit", e)
     }
@@ -1100,7 +1150,18 @@ class GoogleMap3DContainer(
 
   private fun resumeFlyoverFromCurrentDistance() {
     if (isDestroyed || googleMap3D == null || currentTrack.size < 2) return
+    if (isInitialGliding) {
+      // Preserve the current orbital framing so playback continues the descent smoothly
+      // instead of snapping to the configured range on the first frame.
+      val t = glideProgress.coerceIn(0.0, 1.0)
+      renderedRange = glideRangeAt(t)
+      renderedTilt = glideTiltAt(t)
+      smoothedHeadingDegrees = glideHeadingAt(t)
+      hasSmoothedHeading = true
+      renderedCenterAltitude = glideTargetPoint?.altitude ?: renderedCenterAltitude
+    }
     stopInitialGlide()
+    stopFinishOrbit()
     if (currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS) {
       isCompleted = true
       stopFrameLoop()
@@ -1132,6 +1193,7 @@ class GoogleMap3DContainer(
 
   private fun pauseAnimationInternal() {
     val wasAnimating = isAnimating
+    val wasGliding = isInitialGliding
     stopFrameLoop()
     if (wasAnimating) {
       try {
@@ -1139,6 +1201,10 @@ class GoogleMap3DContainer(
       } catch (e: Exception) {
         Log.w(TAG, "Error stopping camera animation", e)
       }
+    } else if (wasGliding && googleMap3D != null && currentTrack.size >= 2) {
+      // Pausing during the opening orbital dive should settle at the trailhead, not freeze
+      // the camera at orbital altitude with the map style restored around it.
+      snapCameraToCurrentDistance()
     }
   }
 
@@ -1284,7 +1350,8 @@ class GoogleMap3DContainer(
     val b = currentTrack[low + 1]
     val interpolated = TrackPoint(
       latitude = a.latitude + (b.latitude - a.latitude) * fraction,
-      longitude = a.longitude + (b.longitude - a.longitude) * fraction,
+      // Take the shortest way around the globe so antimeridian segments do not sweep via 0°.
+      longitude = FlyoverMath.interpolateLongitude(a.longitude, b.longitude, fraction),
       altitude = a.altitude + (b.altitude - a.altitude) * fraction
     )
     return SampledTrackPoint(interpolated, low)
@@ -1296,10 +1363,17 @@ class GoogleMap3DContainer(
       .coerceIn(MIN_LOOK_AHEAD_METERS, MAX_LOOK_AHEAD_METERS)
     if (distanceMeters < totalTrackDistance - 1.0) {
       val aheadPoint = sampleTrackAtDistance(min(distanceMeters + lookAheadMeters, totalTrackDistance)).point
-      return computeBearing(currentPoint, aheadPoint)
+      // Guard coincident points (loops/hairpins returning to the current position) so atan2(0,0)
+      // does not snap the heading north.
+      if (haversineMeters(currentPoint, aheadPoint) >= 0.5) {
+        return computeBearing(currentPoint, aheadPoint)
+      }
     }
     val behindPoint = sampleTrackAtDistance(max(0.0, totalTrackDistance - lookAheadMeters)).point
-    return computeBearing(behindPoint, currentPoint)
+    if (haversineMeters(behindPoint, currentPoint) >= 0.5) {
+      return computeBearing(behindPoint, currentPoint)
+    }
+    return if (hasSmoothedHeading) smoothedHeadingDegrees else 0.0
   }
 
   private fun computeLocalGrade(distanceMeters: Double): Double {
