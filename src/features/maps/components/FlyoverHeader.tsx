@@ -105,6 +105,111 @@ const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number) =>
     }
   });
 
+type FlyoverTheme = ReturnType<typeof useTheme>;
+type FlyoverHeaderStyles = ReturnType<typeof createStyles>;
+
+interface RenderModeActionProps {
+  is3D: boolean;
+  renderModeLabel: string;
+  onPress: () => void;
+  styles: FlyoverHeaderStyles;
+  theme: FlyoverTheme;
+}
+
+function RenderModeAction({
+  is3D,
+  renderModeLabel,
+  onPress,
+  styles,
+  theme
+}: Readonly<RenderModeActionProps>) {
+  return (
+    <TouchableOpacity
+      style={[styles.mapTypeButton, is3D ? styles.renderModeButtonActive : null]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Flyover mode: ${renderModeLabel}. Tap to switch to ${is3D ? '2.5D' : '3D'}.`}
+    >
+      <Ionicons
+        name={is3D ? 'cube-outline' : 'map-outline'}
+        size={15}
+        color={is3D ? theme.primary : theme.text}
+      />
+      <Text style={[styles.renderModeText, is3D ? styles.renderModeTextActive : null]}>
+        {renderModeLabel}
+      </Text>
+    </TouchableOpacity>
+  );
+}
+
+interface CameraModeActionProps {
+  modeLabel: string;
+  modeIcon: React.ComponentProps<typeof Ionicons>['name'];
+  onPress: () => void;
+  styles: FlyoverHeaderStyles;
+  theme: FlyoverTheme;
+}
+
+function CameraModeAction({
+  modeLabel,
+  modeIcon,
+  onPress,
+  styles,
+  theme
+}: Readonly<CameraModeActionProps>) {
+  return (
+    <TouchableOpacity
+      style={styles.mapTypeButton}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Camera mode: ${modeLabel}. Tap to change.`}
+    >
+      <Ionicons name={modeIcon} size={16} color={theme.text} />
+      <Text style={styles.mapTypeText}>{modeLabel}</Text>
+    </TouchableOpacity>
+  );
+}
+
+interface MapTypeActionProps {
+  activeMapLabel: string;
+  onPress: () => void;
+  styles: FlyoverHeaderStyles;
+  theme: FlyoverTheme;
+}
+
+function MapTypeAction({ activeMapLabel, onPress, styles, theme }: Readonly<MapTypeActionProps>) {
+  return (
+    <TouchableOpacity
+      style={styles.mapTypeButton}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Map type: ${activeMapLabel}. Tap to change.`}
+    >
+      <Ionicons name="layers-outline" size={16} color={theme.text} />
+      <Text style={styles.mapTypeText}>{activeMapLabel}</Text>
+    </TouchableOpacity>
+  );
+}
+
+interface TheaterActionProps {
+  onPress: () => void;
+  styles: FlyoverHeaderStyles;
+  theme: FlyoverTheme;
+}
+
+function TheaterAction({ onPress, styles, theme }: Readonly<TheaterActionProps>) {
+  return (
+    <TouchableOpacity
+      style={styles.iconButton}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel="Hide controls for theater mode"
+    >
+      <Ionicons name="eye-off-outline" size={18} color={theme.text} />
+    </TouchableOpacity>
+  );
+}
+
 export default function FlyoverHeader({
   title,
   mapType,
@@ -144,54 +249,34 @@ export default function FlyoverHeader({
 
       <View style={styles.headerActions}>
         {onToggleRenderMode && renderMode ? (
-          <TouchableOpacity
-            style={[styles.mapTypeButton, is3D ? styles.renderModeButtonActive : null]}
+          <RenderModeAction
+            is3D={is3D}
+            renderModeLabel={renderModeLabel}
             onPress={onToggleRenderMode}
-            accessibilityRole="button"
-            accessibilityLabel={`Flyover mode: ${renderModeLabel}. Tap to switch to ${is3D ? '2.5D' : '3D'}.`}
-          >
-            <Ionicons
-              name={is3D ? 'cube-outline' : 'map-outline'}
-              size={15}
-              color={is3D ? theme.primary : theme.text}
-            />
-            <Text style={[styles.renderModeText, is3D ? styles.renderModeTextActive : null]}>
-              {renderModeLabel}
-            </Text>
-          </TouchableOpacity>
+            styles={styles}
+            theme={theme}
+          />
         ) : null}
 
         {onCycleCameraMode ? (
-          <TouchableOpacity
-            style={styles.mapTypeButton}
+          <CameraModeAction
+            modeLabel={modeLabel}
+            modeIcon={modeIcon}
             onPress={onCycleCameraMode}
-            accessibilityRole="button"
-            accessibilityLabel={`Camera mode: ${modeLabel}. Tap to change.`}
-          >
-            <Ionicons name={modeIcon} size={16} color={theme.text} />
-            <Text style={styles.mapTypeText}>{modeLabel}</Text>
-          </TouchableOpacity>
+            styles={styles}
+            theme={theme}
+          />
         ) : null}
 
-        <TouchableOpacity
-          style={styles.mapTypeButton}
+        <MapTypeAction
+          activeMapLabel={activeMapLabel}
           onPress={onCycleMapType}
-          accessibilityRole="button"
-          accessibilityLabel={`Map type: ${activeMapLabel}. Tap to change.`}
-        >
-          <Ionicons name="layers-outline" size={16} color={theme.text} />
-          <Text style={styles.mapTypeText}>{activeMapLabel}</Text>
-        </TouchableOpacity>
+          styles={styles}
+          theme={theme}
+        />
 
         {onToggleTheaterMode ? (
-          <TouchableOpacity
-            style={styles.iconButton}
-            onPress={onToggleTheaterMode}
-            accessibilityRole="button"
-            accessibilityLabel="Hide controls for theater mode"
-          >
-            <Ionicons name="eye-off-outline" size={18} color={theme.text} />
-          </TouchableOpacity>
+          <TheaterAction onPress={onToggleTheaterMode} styles={styles} theme={theme} />
         ) : null}
       </View>
     </View>

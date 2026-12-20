@@ -298,9 +298,7 @@ export function useRecording(): UseRecordingResult {
 
   const applyPauseClockState = useCallback((nextState: RecordingState) => {
     if (nextState.phase === 'paused') {
-      if (pauseStartedAtRef.current === null) {
-        pauseStartedAtRef.current = Date.now();
-      }
+      pauseStartedAtRef.current ??= Date.now();
       return;
     }
     if (nextState.phase === 'recording') {
