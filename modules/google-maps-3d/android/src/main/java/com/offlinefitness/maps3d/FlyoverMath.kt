@@ -134,6 +134,24 @@ internal object FlyoverMath {
   }
 
   /**
+   * For each source point index, how many sanitized polyline vertices are kept at or
+   * before that index. Used to slice a pre-sanitized prefix without re-running the filter.
+   */
+  fun buildSanitizedPrefixCounts(pointCount: Int, sanitizedIndices: IntArray): IntArray {
+    val counts = IntArray(pointCount)
+    var nextKept = 0
+    var keptCount = 0
+    for (i in 0 until pointCount) {
+      if (nextKept < sanitizedIndices.size && sanitizedIndices[nextKept] == i) {
+        keptCount += 1
+        nextKept += 1
+      }
+      counts[i] = keptCount
+    }
+    return counts
+  }
+
+  /**
    * Greedy keep-first indices of polyline vertices spaced at least
    * [MIN_POLYLINE_VERTEX_SPACING_METERS] apart. Mirrors [sanitizePolylineVertices] applied
    * to the full ground-clamped polyline, so a prefix of these indices equals sanitizing the

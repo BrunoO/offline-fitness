@@ -1,6 +1,7 @@
 package com.offlinefitness.maps3d
 
 import kotlin.math.abs
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -468,6 +469,17 @@ class FlyoverMathTest {
     FlyoverMath.sampleTrackInto(emptyList(), DoubleArray(0), 0.0, 0.0, out)
     assertEquals(0.0, out.latitude, 0.0)
     assertEquals(0, out.segmentIndex)
+  }
+
+  @Test
+  fun buildSanitizedPrefixCounts_matchesKeptVertexPositions() {
+    val counts = FlyoverMath.buildSanitizedPrefixCounts(7, intArrayOf(0, 2, 5))
+    assertArrayEquals(intArrayOf(1, 1, 2, 2, 2, 3, 3), counts)
+    assertArrayEquals(
+      intArrayOf(0, 0, 0),
+      FlyoverMath.buildSanitizedPrefixCounts(3, IntArray(0))
+    )
+    assertArrayEquals(IntArray(0), FlyoverMath.buildSanitizedPrefixCounts(0, IntArray(0)))
   }
 
   @Test
