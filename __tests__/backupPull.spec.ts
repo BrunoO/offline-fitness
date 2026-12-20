@@ -392,6 +392,21 @@ describe('pullBackupNow (restore)', () => {
     expect(summary.errors).toHaveLength(0);
   });
 
+  it('treats a corrupt remote sync state as empty instead of failing restore', async () => {
+    mockTransport.getDavFile.mockImplementation(async (_config, ...segments) => {
+      const name = segments[segments.length - 1];
+      if (name === 'sync-state.json') return '{not valid json';
+      throw new RealTransportError('not found', 404);
+    });
+    mockStorage.getAllActivitiesKeys.mockResolvedValue([]);
+
+    const summary = await pullBackupNow();
+
+    expect(summary.restoredActivities).toBe(0);
+    expect(summary.restoredStreams).toBe(0);
+    expect(summary.errors).toHaveLength(0);
+  });
+
   it('surfaces auth failures with a reconnect hint', async () => {
     mockTransport.getDavFile.mockRejectedValue(new RealTransportError('unauthorized', 401));
     mockStorage.getAllActivitiesKeys.mockResolvedValue([]);

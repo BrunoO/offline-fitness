@@ -195,10 +195,51 @@ function assertCollectionOwnership(marker: CollectionMarker, config: WebDavConfi
   }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeStringMap(value: unknown): Record<string, string> | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') result[key] = entry;
+  }
+  return result;
+}
+
+/**
+ * Parses sync-state.json defensively. A corrupt or structurally wrong file is
+ * treated like a missing one (empty state) so a bad upload cannot wedge every
+ * future push or restore; the next push rebuilds a valid index.
+ */
+function parseRemoteSyncState(text: string): RemoteSyncState {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    simpleLogger.warn('Ignoring unreadable remote sync-state.json', error);
+    return {};
+  }
+  if (!isPlainRecord(parsed)) return {};
+  const state: RemoteSyncState = {};
+  if (typeof parsed.syncedAt === 'string') state.syncedAt = parsed.syncedAt;
+  if (typeof parsed.profileMd5 === 'string') state.profileMd5 = parsed.profileMd5;
+  const activityMd5 = normalizeStringMap(parsed.activityMd5);
+  if (activityMd5) state.activityMd5 = activityMd5;
+  const streamMd5 = normalizeStringMap(parsed.streamMd5);
+  if (streamMd5) state.streamMd5 = streamMd5;
+  const altitudeBackupMd5 = normalizeStringMap(parsed.altitudeBackupMd5);
+  if (altitudeBackupMd5) state.altitudeBackupMd5 = altitudeBackupMd5;
+  const deletedAt = normalizeStringMap(parsed.deletedAt);
+  if (deletedAt) state.deletedAt = deletedAt;
+  return state;
+}
+
 async function loadRemoteSyncState(config: WebDavConfig): Promise<RemoteSyncState> {
   try {
     const text = await getDavFile(config, APP_CONFIG.BACKUP_SYNC_STATE_FILE);
-    return JSON.parse(text) as RemoteSyncState;
+    return parseRemoteSyncState(text);
   } catch (error) {
     if (error instanceof WebDavTransportError && error.status === 404) {
       return {}; // First push, or state file lost: re-upload everything.

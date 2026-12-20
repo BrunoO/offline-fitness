@@ -199,6 +199,24 @@ describe('seedCollection against an existing collection', () => {
     expect(state.activityMd5['5000.json']).toBe('phone-push-hash');
   });
 
+  it('treats a corrupt sync-state.json as empty and rebuilds a valid index', async () => {
+    const { fake, summary } = await seed(
+      createFakeClient({
+        'collection.json': markerJson(),
+        'sync-state.json': '{not valid json'
+      })
+    );
+
+    expect(summary.activitiesUploaded).toBe(4);
+    const state = JSON.parse(fake.store.get('sync-state.json') as string);
+    expect(Object.keys(state.activityMd5).sort()).toEqual([
+      '123.json',
+      '456.json',
+      '789.json',
+      '999.json'
+    ]);
+  });
+
   it('re-claims an unreadable marker instead of refusing', async () => {
     const { fake, summary } = await seed(
       createFakeClient({ 'collection.json': '<html>login page</html>' })

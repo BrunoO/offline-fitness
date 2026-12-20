@@ -1131,3 +1131,6 @@ A comprehensive code review was performed, covering technical debt, architecture
   - Extracted custom pose cache/rules into JVM-testable `CustomCameraPose.kt` (25 Kotlin tests) and closed deferred-capture edges: a pending Custom selection captures when a finish orbit ends naturally, and Play interrupting the intro dive clears the stale pending flag.
   - Generation-guarded the async recording pause-clock reconciliation so a stale `getSessionMeta` / stopped-session load can no longer wipe a newer pause state or overwrite summaries.
   - Extracted `useLoadedFlyoverStream`, `use3DPlaybackBridge`, and `useFlyover3DCameraSelection` from `FlyoverScreen`; added Jest coverage for stream dedupe/cold-start fallback, 0% pending-seek no-op, derived/keyed camera preset cycling, 2.5D renderer camera throttling/force ticks, and FlyoverScreen 3D/2.5D mounting + `customPoseKey` forwarding.
+
+- **Backup recovery hardening**:
+  - Corrupt `sync-state.json` is now tolerated like a missing file on both phone push/pull and the desktop seeder: invalid JSON or structurally wrong fields are normalised to empty maps so a bad upload cannot wedge future syncs, and the next push/seeding run rebuilds a valid index (tests in `backupPull` and `desktopImport/seed`).

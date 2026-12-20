@@ -281,11 +281,21 @@ async function claimOrVerifyMarker(
   }
 }
 
-/** Parse the remote state; a corrupt file is fatal, exactly as on the phone. */
+/**
+ * Parse the remote state; a corrupt file is treated as empty, matching the
+ * phone so a bad upload is rebuilt by re-uploading files instead of wedging
+ * every future sync.
+ */
 async function loadRemoteState(client: DavClient): Promise<RemoteSyncState> {
   const text = await client.getText([APP_CONFIG.BACKUP_SYNC_STATE_FILE]);
   if (text === null) return {};
-  return JSON.parse(text) as RemoteSyncState;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as RemoteSyncState;
+  } catch {
+    return {};
+  }
 }
 
 export async function seedCollection(options: SeedOptions): Promise<SeedSummary> {
