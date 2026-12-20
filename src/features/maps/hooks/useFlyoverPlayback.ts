@@ -203,6 +203,8 @@ export function useFlyoverPlayback(
   const seekTo = useCallback((targetProgress: number) => {
     if (!Number.isFinite(targetProgress)) return;
     const clamped = Math.max(PROGRESS_START, Math.min(PROGRESS_END, targetProgress));
+    // Skip state updates when the position did not move (e.g. native progress echoes).
+    if (clamped === progressRef.current) return;
     progressRef.current = clamped;
     setProgress(clamped);
   }, []);

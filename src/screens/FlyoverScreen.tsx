@@ -323,6 +323,16 @@ function use3DPlaybackBridge(
   const [initialProgress3D, setInitialProgress3D] = useState<number | undefined>(undefined);
   const pendingSeek3DRef = useRef<number | null>(null);
   const resumeAfterReadyRef = useRef(false);
+  const is3DReadyRef = useRef(false);
+  const isScrubbing3DRef = useRef(false);
+
+  const set3DReady = useCallback((ready: boolean) => {
+    is3DReadyRef.current = ready;
+  }, []);
+
+  const setScrubbing3D = useCallback((scrubbing: boolean) => {
+    isScrubbing3DRef.current = scrubbing;
+  }, []);
 
   const schedulePendingSeek3D = useCallback((progressRatio: number, resumeAfterReady = false) => {
     pendingSeek3DRef.current = progressRatio;
@@ -331,6 +341,7 @@ function use3DPlaybackBridge(
   }, []);
 
   const handle3DMapReady = useCallback(() => {
+    is3DReadyRef.current = true;
     const pending = pendingSeek3DRef.current;
     const shouldResume = resumeAfterReadyRef.current;
     pendingSeek3DRef.current = null;
@@ -347,6 +358,8 @@ function use3DPlaybackBridge(
 
   const handle3DProgress = useCallback(
     (nextProgressPercent: number) => {
+      // Ignore camera progress echoes while the user is dragging: the slider owns progress.
+      if (isScrubbing3DRef.current) return;
       playback.seekTo(nextProgressPercent / 100);
     },
     [playback]
@@ -367,7 +380,10 @@ function use3DPlaybackBridge(
     handle3DMapReady,
     handle3DProgress,
     handle3DComplete,
-    handle3DUserInteraction
+    handle3DUserInteraction,
+    is3DReadyRef,
+    set3DReady,
+    setScrubbing3D
   };
 }
 
@@ -385,6 +401,9 @@ interface FlyoverPlaybackActionsParams {
   playback: ReturnType<typeof useFlyoverPlayback>;
   map3DRef: React.RefObject<GoogleMaps3DViewRef | null>;
   schedulePendingSeek3D: (progressRatio: number, resumeAfterReady?: boolean) => void;
+  is3DReadyRef: React.RefObject<boolean>;
+  set3DReady: (ready: boolean) => void;
+  setScrubbing3D: (scrubbing: boolean) => void;
 }
 
 function useFlyoverPlaybackActions({
@@ -400,7 +419,10 @@ function useFlyoverPlaybackActions({
   setForceCameraTick,
   playback,
   map3DRef,
-  schedulePendingSeek3D
+  schedulePendingSeek3D,
+  is3DReadyRef,
+  set3DReady,
+  setScrubbing3D
 }: FlyoverPlaybackActionsParams) {
   const wasPlayingBeforeScrubRef = useRef(false);
 
@@ -431,29 +453,36 @@ function useFlyoverPlaybackActions({
   const handleSlidingStart = useCallback(() => {
     wasPlayingBeforeScrubRef.current = isPlaying;
     if (renderMode === '3d') {
+      setScrubbing3D(true);
       setIsPlaying3D(false);
     } else {
       playback.pause();
     }
-  }, [isPlaying, renderMode, playback, setIsPlaying3D]);
+  }, [isPlaying, renderMode, playback, setIsPlaying3D, setScrubbing3D]);
 
   const handleSeek = useCallback(
     (targetProgress: number) => {
+      // During a 3D drag update only the JS progress (HUD/slider); the single native
+      // seek is issued on sliding complete instead of rebuilding the polyline per tick.
       playback.seekTo(targetProgress);
-      if (renderMode === '3d') {
-        void map3DRef.current?.seekTo(targetProgress * 100);
-      }
     },
-    [playback, renderMode, map3DRef]
+    [playback]
   );
 
   const handleSlidingComplete = useCallback(
     (targetProgress: number) => {
       playback.seekTo(targetProgress);
       if (renderMode === '3d') {
-        void map3DRef.current?.seekTo(targetProgress * 100);
-        if (wasPlayingBeforeScrubRef.current) {
-          setIsPlaying3D(true);
+        setScrubbing3D(false);
+        if (is3DReadyRef.current) {
+          void map3DRef.current?.seekTo(targetProgress * 100);
+          if (wasPlayingBeforeScrubRef.current) {
+            setIsPlaying3D(true);
+          }
+        } else {
+          // Map not ready yet: keep the user's scrub as the pending restore target so the
+          // stale pre-load pending seek does not snap the camera back when onMapReady fires.
+          schedulePendingSeek3D(targetProgress, wasPlayingBeforeScrubRef.current);
         }
         return;
       }
@@ -462,13 +491,23 @@ function useFlyoverPlaybackActions({
         playback.play();
       }
     },
-    [playback, renderMode, map3DRef, setIsPlaying3D, setForceCameraTick]
+    [
+      playback,
+      renderMode,
+      map3DRef,
+      is3DReadyRef,
+      schedulePendingSeek3D,
+      setIsPlaying3D,
+      setForceCameraTick,
+      setScrubbing3D
+    ]
   );
 
   const handleToggleRenderMode = useCallback(() => {
     if (!canUse3D) return;
     if (renderMode === '3d') {
       const resumeIn25D = isPlaying3D;
+      set3DReady(false);
       setIsPlaying3D(false);
       setRenderMode('2.5d');
       setForceCameraTick(t => t + 1);
@@ -479,6 +518,7 @@ function useFlyoverPlaybackActions({
     }
     const resumeIn3D = playback.isPlaying;
     playback.pause();
+    set3DReady(false);
     schedulePendingSeek3D(playback.progress, resumeIn3D);
     setIsPlaying3D(false);
     setRenderMode('3d');
@@ -488,6 +528,7 @@ function useFlyoverPlaybackActions({
     isPlaying3D,
     playback,
     schedulePendingSeek3D,
+    set3DReady,
     setForceCameraTick,
     setIsPlaying3D,
     setRenderMode
@@ -747,7 +788,10 @@ export function FlyoverScreen() {
     handle3DMapReady,
     handle3DProgress,
     handle3DComplete,
-    handle3DUserInteraction
+    handle3DUserInteraction,
+    is3DReadyRef,
+    set3DReady,
+    setScrubbing3D
   } = use3DPlaybackBridge(playback, setIsPlaying3D, map3DRef);
 
   const latestBlurStateRef = useRef({
@@ -767,13 +811,14 @@ export function FlyoverScreen() {
     useCallback(() => {
       return () => {
         const { renderMode: mode, progress: currentProgress, pause } = latestBlurStateRef.current;
+        set3DReady(false);
         if (mode === '3d' && currentProgress > 0) {
           schedulePendingSeek3D(currentProgress, false);
         }
         setIsPlaying3D(false);
         pause();
       };
-    }, [schedulePendingSeek3D])
+    }, [schedulePendingSeek3D, set3DReady])
   );
 
   const isPlaying = renderMode === '3d' ? isPlaying3D : playback.isPlaying;
@@ -800,17 +845,24 @@ export function FlyoverScreen() {
     setForceCameraTick,
     playback,
     map3DRef,
-    schedulePendingSeek3D
+    schedulePendingSeek3D,
+    is3DReadyRef,
+    set3DReady,
+    setScrubbing3D
   });
 
-  const handle3DMapError = useCallback((message: string) => {
-    simpleLogger.warn('3D map unavailable, falling back to 2.5D:', message);
-    setIsPlaying3D(false);
-    setIs3DUnavailable(true);
-    setRenderMode('2.5d');
-    setForceCameraTick(t => t + 1);
-    setFallbackNotice('3D map unavailable — switched to 2.5D');
-  }, []);
+  const handle3DMapError = useCallback(
+    (message: string) => {
+      simpleLogger.warn('3D map unavailable, falling back to 2.5D:', message);
+      set3DReady(false);
+      setIsPlaying3D(false);
+      setIs3DUnavailable(true);
+      setRenderMode('2.5d');
+      setForceCameraTick(t => t + 1);
+      setFallbackNotice('3D map unavailable — switched to 2.5D');
+    },
+    [set3DReady]
+  );
 
   const handleClose = useCallback(() => {
     setIsPlaying3D(false);
