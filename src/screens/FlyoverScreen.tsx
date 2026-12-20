@@ -101,10 +101,11 @@ const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number, bott
       right: 16,
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
+      minHeight: 44,
       gap: 6,
       paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 20,
+      borderRadius: 22,
       backgroundColor:
         theme.scheme === 'dark' ? 'rgba(24, 24, 27, 0.78)' : 'rgba(255, 255, 255, 0.85)',
       borderWidth: 1,

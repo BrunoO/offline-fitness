@@ -1,6 +1,7 @@
 import FlyoverHeader from '@/features/maps/components/FlyoverHeader';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { render } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 import React from 'react';
 
 jest.mock('@expo/vector-icons', () => ({
@@ -36,5 +37,23 @@ describe('FlyoverHeader', () => {
     expect(getByLabelText('Flyover mode: 3D. Tap to switch to 2.5D.')).toBeTruthy();
     expect(getByLabelText('Camera mode: Follow. Tap to change.')).toBeTruthy();
     expect(getByLabelText('Map type: hybrid. Tap to change.')).toBeTruthy();
+  });
+
+  it('gives icon buttons and header action pills at least 44 pt touch targets', () => {
+    const { getByLabelText } = render(wrap(<FlyoverHeader {...baseProps} />));
+
+    const closeStyle = StyleSheet.flatten(getByLabelText('Close flyover: Walk 09:00').props.style);
+    const theaterStyle = StyleSheet.flatten(
+      getByLabelText('Hide controls for theater mode').props.style
+    );
+    const modePillStyle = StyleSheet.flatten(
+      getByLabelText('Flyover mode: 3D. Tap to switch to 2.5D.').props.style
+    );
+
+    expect(closeStyle.width).toBeGreaterThanOrEqual(44);
+    expect(closeStyle.height).toBeGreaterThanOrEqual(44);
+    expect(theaterStyle.width).toBeGreaterThanOrEqual(44);
+    expect(theaterStyle.height).toBeGreaterThanOrEqual(44);
+    expect(modePillStyle.minHeight).toBeGreaterThanOrEqual(44);
   });
 });

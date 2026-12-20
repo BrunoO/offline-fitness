@@ -2,6 +2,7 @@ import FlyoverControls from '@/features/maps/components/FlyoverControls';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import type Slider from '@react-native-community/slider';
 import { fireEvent, render } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 import React from 'react';
 
 jest.mock('@react-native-community/slider', () => {
@@ -164,6 +165,26 @@ describe('FlyoverControls', () => {
 
     fireEvent(sparkline, 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } });
     expect(onSeek.mock.calls[1][0]).toBeCloseTo(0.2, 5);
+  });
+
+  it('gives speed pills at least 44 pt touch targets', () => {
+    const { getByLabelText } = render(
+      wrap(
+        <FlyoverControls
+          isPlaying={false}
+          progress={0}
+          speedMultiplier={1}
+          onTogglePlay={jest.fn()}
+          onRestart={jest.fn()}
+          onSeek={jest.fn()}
+          onSetSpeed={jest.fn()}
+        />
+      )
+    );
+
+    const pillStyle = StyleSheet.flatten(getByLabelText('1 times speed').props.style);
+    expect(pillStyle.minHeight).toBeGreaterThanOrEqual(44);
+    expect(pillStyle.minWidth).toBeGreaterThanOrEqual(44);
   });
 
   it('exposes the current route progress value on the slider', () => {

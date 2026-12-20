@@ -46,7 +46,7 @@ const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: 8,
+      paddingVertical: 6,
       paddingHorizontal: 12,
       borderRadius: 14,
       backgroundColor:
@@ -68,9 +68,9 @@ const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number) =>
       marginLeft: 8
     },
     iconButton: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: theme.surfaceMuted
@@ -78,8 +78,9 @@ const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number) =>
     mapTypeButton: {
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
+      minHeight: 44,
       gap: 4,
-      paddingVertical: 6,
       paddingHorizontal: 10,
       borderRadius: 14,
       backgroundColor: theme.surfaceMuted

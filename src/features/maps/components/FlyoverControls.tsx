@@ -108,14 +108,20 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     },
     speedPillsContainer: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
-      gap: 6
+      justifyContent: 'flex-end',
+      flexShrink: 1,
+      gap: 4
     },
     speedPill: {
-      paddingVertical: 6,
-      paddingHorizontal: 9,
-      borderRadius: 14,
+      minWidth: 44,
+      minHeight: 44,
+      paddingHorizontal: 8,
+      borderRadius: 22,
       backgroundColor: theme.surfaceMuted,
+      alignItems: 'center',
+      justifyContent: 'center',
       borderWidth: 1,
       borderColor: 'transparent'
     },
