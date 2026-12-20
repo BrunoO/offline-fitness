@@ -130,6 +130,8 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Native 3D frame-loop allocation cleanup**: reused main-thread `TrackSample`, `MutableCameraReactiveTargets` and camera-center scratch arrays in `GoogleMap3DContainer`, and added primitive-coordinate overloads in `FlyoverMath` (bearing, curvature, sightline clearance, camera pan offset, terrain targets, track sampling). `onAnimationFrame` no longer allocates `TrackPoint`/`SampledTrackPoint`/`CameraReactiveTargets` per sample (~13 temporary objects/frame removed); only the SDK `Camera`/`LatLngAltitude` and the ~4 Hz polyline sample remain. Existing `TrackPoint` APIs delegate to the primitive math; new JVM parity/interpolation tests (19/19).
+
 - **Delete failure surfacing, flyover scrub accessibility, and wall-clock elapsed timer**:
   - Activity deletion now reports failure: `deleteActivity` returns `Promise<boolean>` (`false` when tombstone or local removal fails), DetailsScreen awaits it, purges stream files only after a successful delete, and shows a "Could not delete activity" alert otherwise.
   - FlyoverControls accessibility: the sparkline is now a single 44 pt accessible `adjustable` scrub strip (tap maps `locationX` to progress; 5% increment/decrement actions; percentage `accessibilityValue`) with visual-only bars; the route slider is 44 pt tall with a percentage `accessibilityValue`.
