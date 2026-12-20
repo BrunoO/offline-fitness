@@ -1,14 +1,24 @@
 import { useTheme } from '@/theme';
 import { Ionicons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
-import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useMemo, useRef } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import type {
+  AccessibilityActionEvent,
+  GestureResponderEvent,
+  LayoutChangeEvent
+} from 'react-native';
 
 const SPEED_OPTIONS = [0.5, 1, 2, 4];
 const SLIDER_STEP = 0.001;
 const MIN_SLIDER_VAL = 0;
 const MAX_SLIDER_VAL = 1;
 const SPARKLINE_MAX_HEIGHT = 24;
+const SPARKLINE_TOUCH_HEIGHT = 44;
+const SPARKLINE_PADDING_HORIZONTAL = 10;
+const SPARKLINE_GAP = 2;
+const SPARKLINE_ACCESSIBILITY_STEP = 0.05;
+const SPARKLINE_ACCESSIBILITY_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }];
 
 export interface FlyoverControlsProps {
   isPlaying: boolean;
@@ -43,14 +53,14 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       flexDirection: 'row',
       alignItems: 'flex-end',
       justifyContent: 'space-between',
-      height: SPARKLINE_MAX_HEIGHT,
-      paddingHorizontal: 10,
+      height: SPARKLINE_TOUCH_HEIGHT,
+      paddingHorizontal: SPARKLINE_PADDING_HORIZONTAL,
       marginBottom: 2,
-      gap: 2
+      gap: SPARKLINE_GAP
     },
     sparklineBarTouch: {
       flex: 1,
-      height: SPARKLINE_MAX_HEIGHT,
+      height: SPARKLINE_TOUCH_HEIGHT,
       justifyContent: 'flex-end'
     },
     sparklineBar: {
@@ -63,7 +73,7 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     },
     slider: {
       width: '100%',
-      height: 36
+      height: 44
     },
     actionsRow: {
       flexDirection: 'row',
@@ -167,6 +177,46 @@ export default function FlyoverControls({
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const sparklineBars = useMemo(() => buildSparklineBars(elevationProfile), [elevationProfile]);
+  const sparklineWidthRef = useRef<number>(0);
+  const progressPercent = Math.round(Math.min(1, Math.max(0, progress)) * 100);
+
+  const seekFromSparkline = useCallback(
+    (targetProgress: number) => {
+      const clamped = Math.min(1, Math.max(0, targetProgress));
+      onSlidingStart?.();
+      onSeek(clamped);
+      onSlidingComplete?.(clamped);
+    },
+    [onSeek, onSlidingComplete, onSlidingStart]
+  );
+
+  const handleSparklineLayout = useCallback((event: LayoutChangeEvent) => {
+    sparklineWidthRef.current = event.nativeEvent.layout.width;
+  }, []);
+
+  const handleSparklineRelease = useCallback(
+    (event: GestureResponderEvent) => {
+      const width = sparklineWidthRef.current;
+      const locationX = event.nativeEvent.locationX;
+      if (width <= 0 || !Number.isFinite(locationX)) return;
+      const usableWidth = Math.max(1, width - SPARKLINE_PADDING_HORIZONTAL * 2);
+      const target = (locationX - SPARKLINE_PADDING_HORIZONTAL) / usableWidth;
+      seekFromSparkline(target);
+    },
+    [seekFromSparkline]
+  );
+
+  const handleSparklineAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      const actionName = event.nativeEvent.actionName;
+      if (actionName === 'increment') {
+        seekFromSparkline(progress + SPARKLINE_ACCESSIBILITY_STEP);
+      } else if (actionName === 'decrement') {
+        seekFromSparkline(progress - SPARKLINE_ACCESSIBILITY_STEP);
+      }
+    },
+    [progress, seekFromSparkline]
+  );
 
   return (
     <View
@@ -178,22 +228,29 @@ export default function FlyoverControls({
         <View
           testID="flyover-elevation-sparkline"
           style={styles.sparklineRow}
+          accessible
+          accessibilityRole="adjustable"
           accessibilityLabel="Elevation profile scrubber"
+          accessibilityValue={{
+            min: 0,
+            max: 100,
+            now: progressPercent,
+            text: `${progressPercent}% of route`
+          }}
+          accessibilityActions={SPARKLINE_ACCESSIBILITY_ACTIONS}
+          onAccessibilityAction={handleSparklineAccessibilityAction}
+          onLayout={handleSparklineLayout}
+          onStartShouldSetResponder={() => true}
+          onResponderRelease={handleSparklineRelease}
         >
           {sparklineBars.map(bar => {
             const isReached = bar.progress <= progress + 0.005;
             return (
-              <Pressable
+              <View
                 key={bar.id}
                 testID={`flyover-elevation-bar-${bar.slotIndex}`}
                 style={styles.sparklineBarTouch}
-                onPress={() => {
-                  onSlidingStart?.();
-                  onSeek(bar.progress);
-                  onSlidingComplete?.(bar.progress);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`Seek to ${Math.round(bar.progress * 100)}% distance`}
+                pointerEvents="none"
               >
                 <View
                   style={[
@@ -205,7 +262,7 @@ export default function FlyoverControls({
                     }
                   ]}
                 />
-              </Pressable>
+              </View>
             );
           })}
         </View>
@@ -225,6 +282,12 @@ export default function FlyoverControls({
           onValueChange={onSeek}
           onSlidingComplete={onSlidingComplete}
           accessibilityLabel="Route progress scrubber"
+          accessibilityValue={{
+            min: 0,
+            max: 100,
+            now: progressPercent,
+            text: `${progressPercent}% of route`
+          }}
         />
       </View>
 
