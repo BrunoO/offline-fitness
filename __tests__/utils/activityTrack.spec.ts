@@ -1,4 +1,8 @@
-import { activityToFlyoverCoordinates, hasFlyoverTrack } from '@/utils/activityTrack';
+import {
+  activityToFlyoverCoordinates,
+  flyoverCoordinatesToStream,
+  hasFlyoverTrack
+} from '@/utils/activityTrack';
 import type { StreamSet } from '@/features/activities/types/stravaActivityStream.model';
 
 describe('activityToFlyoverCoordinates', () => {
@@ -146,5 +150,24 @@ describe('hasFlyoverTrack', () => {
         }
       } as unknown as StreamSet)
     ).toBe(true);
+  });
+});
+
+describe('flyoverCoordinatesToStream', () => {
+  it('drops non-finite lat/lon and leaves time empty for distance-based timing', () => {
+    const stream = flyoverCoordinatesToStream([
+      { latitude: 45.0, longitude: 6.0, altitude: 900 },
+      { latitude: NaN, longitude: 6.1, altitude: 910 },
+      { latitude: 45.1, longitude: 6.1, altitude: NaN }
+    ]);
+
+    expect(stream).toEqual({
+      coordinates: [
+        { latitude: 45.0, longitude: 6.0 },
+        { latitude: 45.1, longitude: 6.1 }
+      ],
+      altitude: [900, 0],
+      time: []
+    });
   });
 });

@@ -38,6 +38,7 @@ import {
   resolveSport3DProfile,
   resolveOptimalCameraPreset
 } from '../utils/flyover3DConfig';
+import { flyoverCoordinatesToStream } from '../utils/activityTrack';
 
 const NEXT_MAP_TYPE: Partial<Record<MapType, MapType>> = {
   hybrid: 'satellite',
@@ -138,16 +139,6 @@ const createStyles = (theme: ReturnType<typeof useTheme>, topInset: number, bott
     }
   });
 
-function coordinatesToStream(coords: Map3DCoordinate[]): ActivityStream {
-  return {
-    coordinates: coords.map(c => ({ latitude: c.latitude, longitude: c.longitude })),
-    altitude: coords.map(c =>
-      typeof c.altitude === 'number' && Number.isFinite(c.altitude) ? c.altitude : 0
-    ),
-    time: coords.map((_, index) => index)
-  };
-}
-
 function flyoverTrackTo3DCoordinates(
   points: { latitude: number; longitude: number; altitude: number }[]
 ): Map3DCoordinate[] {
@@ -197,13 +188,11 @@ function useLoadedFlyoverStream(
     };
   }, [activityId, activity]);
 
-  const fallbackStream = useMemo(
-    () =>
-      !activityId && routeCoordinates && routeCoordinates.length >= 2
-        ? coordinatesToStream(routeCoordinates)
-        : null,
-    [activityId, routeCoordinates]
-  );
+  const fallbackStream = useMemo(() => {
+    if (activityId || !routeCoordinates || routeCoordinates.length < 2) return null;
+    const stream = flyoverCoordinatesToStream(routeCoordinates);
+    return stream.coordinates.length >= 2 ? stream : null;
+  }, [activityId, routeCoordinates]);
 
   return {
     stream: loadedStream ?? fallbackStream,

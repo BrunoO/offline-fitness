@@ -1,5 +1,6 @@
 import type { Map3DCoordinate } from '@/components/GoogleMap3DFlyover';
 import type { StreamSet } from '@/features/activities/types/stravaActivityStream.model';
+import type { ActivityStream } from '@/shared';
 
 /**
  * Converts a raw activity stream into the coordinate array consumed by the
@@ -35,6 +36,25 @@ export function activityToFlyoverCoordinates(stream: StreamSet | null): Map3DCoo
   }
 
   return result;
+}
+
+/**
+ * Builds a flyover ActivityStream from bare map coordinates (the route-params
+ * path used when the map screen has no activity id). Drops non-finite lat/lon
+ * and leaves `time` empty so the flyover pipeline derives a distance-based
+ * timeline instead of fabricating one second per point.
+ */
+export function flyoverCoordinatesToStream(coords: readonly Map3DCoordinate[]): ActivityStream {
+  const valid = coords.filter(
+    coord => Number.isFinite(coord.latitude) && Number.isFinite(coord.longitude)
+  );
+  return {
+    coordinates: valid.map(coord => ({ latitude: coord.latitude, longitude: coord.longitude })),
+    altitude: valid.map(coord =>
+      typeof coord.altitude === 'number' && Number.isFinite(coord.altitude) ? coord.altitude : 0
+    ),
+    time: []
+  };
 }
 
 /**
