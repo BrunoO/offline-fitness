@@ -25,7 +25,12 @@ import {
 import { replaySession } from '../services/replaySession';
 import { LiveSlopeCalculator, PROFILE_STATIONARY_SPEED } from '../services/slope';
 import { SplitDetector } from '../services/splits';
-import { computeDisplayDistance, tickLiveStats, updateMovingTime } from '../services/liveStats';
+import {
+  computeDisplayDistance,
+  summarizePauses,
+  tickLiveStats,
+  updateMovingTime
+} from '../services/liveStats';
 import type { SplitEvent } from '../services/splits';
 import { useRecordingPermissions } from './useRecordingPermissions';
 import { writeStreamFile } from '../services/writeStreamFile';
@@ -274,6 +279,8 @@ export function useRecording(): UseRecordingResult {
   const splitDetectorRef = useRef<SplitDetector | null>(null);
   const slopeCalculatorRef = useRef<LiveSlopeCalculator | null>(null);
   const lastFixWallMsRef = useRef<number>(0);
+  const pausedDurationMsRef = useRef<number>(0);
+  const pauseStartedAtRef = useRef<number | null>(null);
   const movingTimeSecRef = useRef<number>(0);
   const lastFixTimestampMsRef = useRef<number | null>(null);
   const lastMovingDistanceMetersRef = useRef<number>(0);
@@ -288,6 +295,25 @@ export function useRecording(): UseRecordingResult {
   const [isLowResourceMode, setIsLowResourceMode] = useState<boolean>(false);
   const isLowResourceModeRef = useRef<boolean>(false);
   const lastUiEmitWallMsRef = useRef<number>(0);
+
+  const applyPauseClockState = useCallback((nextState: RecordingState) => {
+    if (nextState.phase === 'paused') {
+      if (pauseStartedAtRef.current === null) {
+        pauseStartedAtRef.current = Date.now();
+      }
+      return;
+    }
+    if (nextState.phase === 'recording') {
+      const pauseStartedAt = pauseStartedAtRef.current;
+      if (pauseStartedAt !== null) {
+        pausedDurationMsRef.current += Math.max(0, Date.now() - pauseStartedAt);
+        pauseStartedAtRef.current = null;
+      }
+      return;
+    }
+    // stopped/idle: no active pause tracking until the next session starts.
+    pauseStartedAtRef.current = null;
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -308,6 +334,10 @@ export function useRecording(): UseRecordingResult {
         }
         const lowResourceSession = !allowsLiveRecordingProcessing(hydration.meta.capture);
         isLowResourceModeRef.current = lowResourceSession;
+        const pauseClock = summarizePauses(hydration.meta.pauses);
+        pausedDurationMsRef.current = pauseClock.completedMs;
+        pauseStartedAtRef.current =
+          hydration.phase === 'paused' ? (pauseClock.openStartMs ?? Date.now()) : null;
         setActiveProfile(hydration.meta.profile);
         setIsLowResourceMode(lowResourceSession);
         if (hydration.splitDetector) {
@@ -438,11 +468,16 @@ export function useRecording(): UseRecordingResult {
     }
     const startedAtUtcMs = state.startedAtUtcMs;
     const tickIntervalMs = isLowResourceMode ? LOW_RESOURCE_UI_THROTTLE_MS : TIMER_TICK_MS;
-    const stepSec = Math.max(1, Math.round(tickIntervalMs / 1000));
     const freshnessMs = isLowResourceMode ? LOW_RESOURCE_UI_THROTTLE_MS - 50 : FIX_FRESHNESS_MS;
     const intervalId = setInterval(() => {
       if (Date.now() - lastFixWallMsRef.current >= freshnessMs) {
-        setLiveStats(prev => tickLiveStats(prev, startedAtUtcMs, stepSec));
+        const nowMs = Date.now();
+        setLiveStats(prev =>
+          tickLiveStats(prev, startedAtUtcMs, {
+            pausedMs: pausedDurationMsRef.current,
+            nowMs
+          })
+        );
       }
     }, tickIntervalMs);
     return () => {
@@ -467,6 +502,11 @@ export function useRecording(): UseRecordingResult {
           isLowResourceModeRef.current = lowResourceSession;
           setIsLowResourceMode(lowResourceSession);
           setActiveProfile(meta.profile);
+          const pauseClock = summarizePauses(meta.pauses);
+          if (pauseClock.openStartMs === null) {
+            pausedDurationMsRef.current = pauseClock.completedMs;
+            pauseStartedAtRef.current = null;
+          }
           if (
             shouldAttachHeartRateToCapture(
               meta.capture,
@@ -508,6 +548,7 @@ export function useRecording(): UseRecordingResult {
 
     try {
       stateSubscription = gpsTrackerEvents.addStateListener(nextState => {
+        applyPauseClockState(nextState);
         setState(nextState);
         void handleExternalStateChange(nextState);
       });
@@ -612,7 +653,7 @@ export function useRecording(): UseRecordingResult {
       stateSubscription?.remove();
       locationSubscription?.remove();
     };
-  }, []);
+  }, [applyPauseClockState]);
 
   const start = useCallback(
     async (profile: Profile): Promise<boolean> => {
@@ -658,6 +699,8 @@ export function useRecording(): UseRecordingResult {
             );
         lastFixWallMsRef.current = 0;
         lastUiEmitWallMsRef.current = 0;
+        pausedDurationMsRef.current = 0;
+        pauseStartedAtRef.current = null;
         movingTimeSecRef.current = 0;
         lastFixTimestampMsRef.current = null;
         lastMovingDistanceMetersRef.current = 0;

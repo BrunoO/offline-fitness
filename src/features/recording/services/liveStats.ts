@@ -8,25 +8,60 @@ import type { LiveStats } from './gpsTracker';
  * storage, or the native module.
  */
 
+/** Minimal pause-interval shape needed to derive elapsed time (matches recording metadata). */
+export interface PauseIntervalLike {
+  readonly startUtcMs: number;
+  readonly endUtcMs?: number | null;
+}
+
+export interface PauseClock {
+  /** Total duration of completed pauses, in milliseconds. */
+  completedMs: number;
+  /** Start timestamp of an open pause when currently paused, otherwise null. */
+  openStartMs: number | null;
+}
+
 /**
- * Advances the live stats by one second when no new GPS fix has arrived.
- * When a previous sample exists, only the elapsed counter ticks; when none
- * exists yet, the elapsed time is derived from the wall clock so the timer
- * starts immediately even before the first fix.
+ * Splits pause intervals into completed-pause duration and an open pause start.
+ * Elapsed time is `(wall clock - startedAt) - (completed pauses + current pause)`.
+ */
+export function summarizePauses(
+  pauses: readonly PauseIntervalLike[] | undefined | null
+): PauseClock {
+  let completedMs = 0;
+  let openStartMs: number | null = null;
+  for (const pause of pauses ?? []) {
+    if (pause.endUtcMs == null) {
+      openStartMs = pause.startUtcMs;
+    } else {
+      completedMs += Math.max(0, pause.endUtcMs - pause.startUtcMs);
+    }
+  }
+  return { completedMs, openStartMs };
+}
+
+/**
+ * Advances the live stats between GPS fixes. Elapsed time is derived from the
+ * wall clock minus manual paused duration, so a delayed/coalesced interval
+ * tick (or time spent backgrounded while recording) does not drift behind the
+ * native timer until the next fix. Paused periods stay excluded.
  */
 export function tickLiveStats(
   prev: LiveStats | null,
   startedAtUtcMs: number,
-  stepSec = 1
+  options?: { pausedMs?: number; nowMs?: number }
 ): LiveStats {
+  const nowMs = options?.nowMs ?? Date.now();
+  const pausedMs = Math.max(0, options?.pausedMs ?? 0);
+  const elapsedSec = Math.max(0, Math.floor((nowMs - startedAtUtcMs - pausedMs) / 1000));
   if (prev !== null) {
     return {
       ...prev,
-      elapsedSec: prev.elapsedSec + stepSec
+      elapsedSec
     };
   }
   return {
-    elapsedSec: Math.max(0, Math.floor((Date.now() - startedAtUtcMs) / 1000)),
+    elapsedSec,
     movingTimeSec: 0,
     distanceMeters: 0,
     currentSpeedMps: null,
