@@ -100,6 +100,28 @@ describe('useActivities', () => {
     });
   });
 
+  it('should abort the delete when the backup tombstone cannot be recorded', async () => {
+    mockStorage.getAllActivitiesKeys.mockResolvedValue(['1', '2']);
+    mockStorage.loadAllActivities.mockResolvedValue(mockActivities);
+    mockStorage.addActivityTombstone.mockRejectedValueOnce(new Error('disk full'));
+
+    const { result } = renderHook(() => useActivities());
+
+    await act(async () => {
+      await result.current.reloadActivitiesFromLocalStorage();
+    });
+    await waitFor(() => {
+      expect(result.current.globalActivities).toHaveLength(2);
+    });
+
+    await act(async () => {
+      await result.current.deleteActivity(mockActivities[0]);
+    });
+
+    expect(mockStorage.removeActivity).not.toHaveBeenCalled();
+    expect(result.current.globalActivities).toHaveLength(2);
+  });
+
   it('should initialize lastBackupSync from storage and update on recordBackupSync', async () => {
     mockStorage.retrieveStringValue.mockResolvedValue('2026-10-22T08:00:00.000Z');
     const { result } = renderHook(() => useActivities());

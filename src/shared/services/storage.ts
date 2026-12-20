@@ -187,21 +187,33 @@ export const retrieveActivityTombstones = async (): Promise<ActivityTombstones> 
   }
 };
 
+const readActivityTombstonesForWrite = async (): Promise<ActivityTombstones> => {
+  const raw = await AsyncStorage.getItem(WEBDAV_TOMBSTONES_KEY);
+  if (!raw) return {};
+  const parsed: unknown = JSON.parse(raw);
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Corrupt backup tombstones payload');
+  }
+  return parsed as ActivityTombstones;
+};
+
 export const storeActivityTombstones = async (tombstones: ActivityTombstones): Promise<void> => {
   try {
     await AsyncStorage.setItem(WEBDAV_TOMBSTONES_KEY, JSON.stringify(tombstones));
   } catch (e) {
     simpleLogger.error('ERROR saving backup tombstones ' + e);
+    throw e;
   }
 };
 
 /**
  * Records a deleted activity so the next backup push removes it remotely.
  * Deliberately NOT called by removeAllActivities (wiping the device must
- * not delete the backup).
+ * not delete the backup). Throws if the existing log cannot be read so a
+ * corrupt/transient read never overwrites all pending tombstones.
  */
 export const addActivityTombstone = async (id: string): Promise<void> => {
-  const tombstones = await retrieveActivityTombstones();
+  const tombstones = await readActivityTombstonesForWrite();
   tombstones[id] = new Date().toISOString();
   await storeActivityTombstones(tombstones);
 };

@@ -11,7 +11,10 @@ import {
   getAllActivitiesKeys,
   loadAllActivities,
   removeAllActivities,
-  removeAppKeys
+  removeAppKeys,
+  addActivityTombstone,
+  retrieveActivityTombstones,
+  storeActivityTombstones
 } from '@/shared/services/storage';
 import { Activity } from '@/shared/types/types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -306,6 +309,41 @@ describe('storage', () => {
       expect(mockedSimpleLogger.error).toHaveBeenCalledWith(
         'error while removing activities ',
         error
+      );
+    });
+  });
+
+  describe('activity tombstones', () => {
+    it('appends a tombstone while preserving existing ones', async () => {
+      const existing = { old: '2026-01-01T00:00:00.000Z' };
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValue(JSON.stringify(existing));
+
+      await addActivityTombstone('deleted');
+
+      const [, savedJson] = (AsyncStorage.setItem as jest.Mock).mock.calls[0];
+      const saved = JSON.parse(savedJson);
+      expect(saved.old).toBe(existing.old);
+      expect(typeof saved.deleted).toBe('string');
+    });
+
+    it('rejects instead of clobbering pending tombstones on corrupt storage', async () => {
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValue('{not-json');
+
+      await expect(addActivityTombstone('deleted')).rejects.toThrow();
+      expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+      // Forgiveness for readers (sync push) is preserved.
+      await expect(retrieveActivityTombstones()).resolves.toEqual({});
+    });
+
+    it('logs and rethrows when saving tombstones fails', async () => {
+      const error = new Error('Storage failed');
+      (AsyncStorage.setItem as jest.Mock).mockRejectedValue(error);
+
+      await expect(storeActivityTombstones({ a: '2026-01-01T00:00:00.000Z' })).rejects.toThrow(
+        'Storage failed'
+      );
+      expect(mockedSimpleLogger.error).toHaveBeenCalledWith(
+        `ERROR saving backup tombstones ${error}`
       );
     });
   });

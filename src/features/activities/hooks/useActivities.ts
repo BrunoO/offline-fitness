@@ -145,6 +145,15 @@ export function useActivities() {
       activityToDelete: activity,
       currentGlobalActivitiesLength: globalActivities.length
     });
+    // WebDAV backup tombstone: recorded BEFORE removing the local copy so a
+    // failed tombstone write keeps the activity locally (retryable) instead of
+    // leaving no deletion record that would let the next pull resurrect it.
+    try {
+      await Storage.addActivityTombstone(String(activity.id));
+    } catch (e) {
+      simpleLogger.error('Could not record backup tombstone, aborting delete: ' + e);
+      return;
+    }
     try {
       await Storage.removeActivity(activity);
     } catch (error) {
@@ -152,14 +161,6 @@ export function useActivities() {
       return;
     }
     simpleLogger.log('Storage.removeActivity completed');
-    // WebDAV backup tombstone: the next sync push deletes the remote
-    // copy too. A failure only delays the propagation; it must not fail
-    // the local delete the user just confirmed.
-    try {
-      await Storage.addActivityTombstone(String(activity.id));
-    } catch (e) {
-      simpleLogger.error('Could not record backup tombstone: ' + e);
-    }
     try {
       await discardSessionForActivity(String(activity.id));
     } catch (e) {
