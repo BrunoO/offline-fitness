@@ -5,6 +5,7 @@ import {
   resolveSport3DProfile,
   resolveOptimalCameraPreset
 } from '@/utils/flyover3DConfig';
+import { computeElevationHysteresisGain } from '@/features/activities/services/activityTrimmer';
 
 describe('flyover3DConfig', () => {
   it('uses closer range and slower speed for foot sports', () => {
@@ -89,6 +90,22 @@ describe('flyover3DConfig', () => {
 
     it('picks chase for flat/gentle tracks', () => {
       expect(resolveOptimalCameraPreset('Walk', 5_000, 10)).toBe('chase');
+    });
+
+    it('does not treat noisy flat altitude jitter as climbing', () => {
+      // A flat 5 km walk with +-0.6 m GPS vertical jitter oscillating around 100 m.
+      const altitudes = Array.from({ length: 400 }, (_, i) => 100 + (i % 2 === 0 ? 0.6 : -0.6));
+      const rawPositiveSum = altitudes.reduce(
+        (sum, alt, i) => (i > 0 && alt > altitudes[i - 1] ? sum + (alt - altitudes[i - 1]) : sum),
+        0
+      );
+      const hysteresisGain = computeElevationHysteresisGain(altitudes);
+
+      // Raw point-to-point summation fabricates a false climb (~1.6% relief -> drone).
+      expect(resolveOptimalCameraPreset('Walk', 5_000, rawPositiveSum)).not.toBe('chase');
+      // Canonical deadband hysteresis keeps the flat track flat -> chase framing.
+      expect(hysteresisGain).toBe(0);
+      expect(resolveOptimalCameraPreset('Walk', 5_000, hysteresisGain)).toBe('chase');
     });
 
     it('falls back gracefully for missing/invalid data', () => {

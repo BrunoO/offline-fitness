@@ -10,7 +10,11 @@ import {
   useFlyoverPlayback,
   useKeepFlyoverAwake
 } from '@/features/maps';
-import { loadStreamForActivity, useActivitiesContext } from '@/features/activities';
+import {
+  computeElevationHysteresisGain,
+  loadStreamForActivity,
+  useActivitiesContext
+} from '@/features/activities';
 import { ActivityStream, RootStackParamList, simpleLogger } from '@/shared';
 import { useTheme } from '@/theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -854,14 +858,11 @@ export function FlyoverScreen() {
     setCameraPresetManuallyChosen(false);
   }, [route.params?.activityId]);
   const mapTypeLabel = renderMode === '3d' ? mapMode3D.toLowerCase() : mapType25D;
+  // Sum raw positive altitude deltas through the canonical 1.5 m deadband hysteresis so
+  // GPS vertical jitter on flat tracks does not masquerade as climbing and skew the preset.
   const elevationGainMeters = useMemo(() => {
-    const alt = stream?.altitude ?? [];
-    let gain = 0;
-    for (let i = 1; i < alt.length; i++) {
-      const d = alt[i] - alt[i - 1];
-      if (Number.isFinite(d) && d > 0) gain += d;
-    }
-    return gain;
+    const finiteAltitudes = (stream?.altitude ?? []).filter(alt => Number.isFinite(alt));
+    return computeElevationHysteresisGain(finiteAltitudes);
   }, [stream]);
 
   // Auto-select the 3D camera preset from track characteristics (relief) once,
