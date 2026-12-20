@@ -32,7 +32,7 @@ import {
 import { encodeStreamSet } from '@/shared/services/streamCodec';
 import { DavClient } from './client';
 import { createNodeByteSource, NodeByteSource } from './nodeSource';
-import { RemoteSyncState, md5Hex, recordName } from './state';
+import { RemoteSyncState, md5Hex, normalizeRemoteSyncState, recordName } from './state';
 import { applyTimezone } from './timezone';
 import { ZoneLookup } from './zoneLookup';
 
@@ -282,17 +282,15 @@ async function claimOrVerifyMarker(
 }
 
 /**
- * Parse the remote state; a corrupt file is treated as empty, matching the
- * phone so a bad upload is rebuilt by re-uploading files instead of wedging
- * every future sync.
+ * Parse the remote state; a corrupt file or malformed nested map is
+ * normalized like the phone (empty/absent), so a bad upload is rebuilt by
+ * re-uploading files instead of wedging every future sync.
  */
 async function loadRemoteState(client: DavClient): Promise<RemoteSyncState> {
   const text = await client.getText([APP_CONFIG.BACKUP_SYNC_STATE_FILE]);
   if (text === null) return {};
   try {
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as RemoteSyncState;
+    return normalizeRemoteSyncState(JSON.parse(text));
   } catch {
     return {};
   }
@@ -367,6 +365,8 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
     // ---- remote: claim the folder, load the index to skip against ----
     const activityMd5: Record<string, string> = {};
     const streamMd5: Record<string, string> = {};
+    const altitudeBackupMd5: Record<string, string> = {};
+    let profileMd5: string | undefined;
     let deletedAt: Record<string, string> = {};
     const tombstoned = new Set<string>();
     if (!dryRun) {
@@ -375,6 +375,8 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
       const remoteState = await loadRemoteState(client);
       Object.assign(activityMd5, remoteState.activityMd5 ?? {});
       Object.assign(streamMd5, remoteState.streamMd5 ?? {});
+      Object.assign(altitudeBackupMd5, remoteState.altitudeBackupMd5 ?? {});
+      profileMd5 = remoteState.profileMd5;
       deletedAt = { ...(remoteState.deletedAt ?? {}) };
       for (const id of Object.keys(deletedAt)) {
         tombstoned.add(id);
@@ -401,7 +403,9 @@ export async function seedCollection(options: SeedOptions): Promise<SeedSummary>
           syncedAt: new Date().toISOString(),
           activityMd5,
           streamMd5,
-          deletedAt
+          ...(Object.keys(altitudeBackupMd5).length > 0 ? { altitudeBackupMd5 } : {}),
+          deletedAt,
+          ...(profileMd5 !== undefined ? { profileMd5 } : {})
         };
         await client.putText([APP_CONFIG.BACKUP_SYNC_STATE_FILE], JSON.stringify(syncState));
       });
@@ -635,11 +639,10 @@ export async function inspectCollection(client: DavClient): Promise<CollectionSt
   let state: RemoteSyncState = {};
   if (stateText !== null) {
     try {
-      state = JSON.parse(stateText) as RemoteSyncState;
+      state = normalizeRemoteSyncState(JSON.parse(stateText));
     } catch {
-      // `status` is a diagnostic; a corrupt index is reported by the caller
-      // reading the (empty) counts, and the same file makes `import` fail
-      // loudly when it actually needs it.
+      // `status` is a diagnostic; a corrupt index reports empty counts, and
+      // the next seeding run rebuilds it.
       state = {};
     }
   }

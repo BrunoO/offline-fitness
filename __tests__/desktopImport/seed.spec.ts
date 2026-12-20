@@ -217,6 +217,34 @@ describe('seedCollection against an existing collection', () => {
     ]);
   });
 
+  it('normalizes malformed nested sync-state maps instead of trusting their shape', async () => {
+    const { fake, summary } = await seed(
+      createFakeClient({
+        'collection.json': markerJson(),
+        'sync-state.json': JSON.stringify({
+          activityMd5: ['123.json'],
+          streamMd5: 'not-a-map',
+          deletedAt: { '123': 42 },
+          altitudeBackupMd5: { '999.json': 'backup-hash' },
+          profileMd5: 'profile-hash'
+        })
+      })
+    );
+
+    expect(summary.activitiesUploaded).toBe(4);
+    expect(summary.streamsUploaded).toBe(2);
+    const state = JSON.parse(fake.store.get('sync-state.json') as string);
+    expect(Object.keys(state.activityMd5).sort()).toEqual([
+      '123.json',
+      '456.json',
+      '789.json',
+      '999.json'
+    ]);
+    expect(state.deletedAt).toEqual({});
+    expect(state.altitudeBackupMd5).toEqual({ '999.json': 'backup-hash' });
+    expect(state.profileMd5).toBe('profile-hash');
+  });
+
   it('re-claims an unreadable marker instead of refusing', async () => {
     const { fake, summary } = await seed(
       createFakeClient({ 'collection.json': '<html>login page</html>' })
