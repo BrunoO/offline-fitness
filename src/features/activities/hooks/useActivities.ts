@@ -140,7 +140,7 @@ export function useActivities() {
    * Deletes an activity.
    * @param activity The activity to delete.
    */
-  async function deleteActivity(activity: Activity): Promise<void> {
+  async function deleteActivity(activity: Activity): Promise<boolean> {
     simpleLogger.log('APP LEVEL - deleteActivity', {
       activityToDelete: activity,
       currentGlobalActivitiesLength: globalActivities.length
@@ -152,13 +152,13 @@ export function useActivities() {
       await Storage.addActivityTombstone(String(activity.id));
     } catch (e) {
       simpleLogger.error('Could not record backup tombstone, aborting delete: ' + e);
-      return;
+      return false;
     }
     try {
       await Storage.removeActivity(activity);
     } catch (error) {
       simpleLogger.error('Failed to remove activity from storage:', error);
-      return;
+      return false;
     }
     simpleLogger.log('Storage.removeActivity completed');
     try {
@@ -177,6 +177,7 @@ export function useActivities() {
       return next;
     });
     setTotalActivitiesStored(prev => prev - 1);
+    return true;
   }
 
   return {

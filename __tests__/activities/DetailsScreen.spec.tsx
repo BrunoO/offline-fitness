@@ -152,6 +152,7 @@ describe('DetailsScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     Object.keys(mockAsyncStorage).forEach(k => delete mockAsyncStorage[k]);
+    mockDeleteActivity.mockResolvedValue(true);
     mockActivities = [
       makeTestActivity({ id: 'act-1', name: 'Morning Jog', type: 'Run' }),
       makeTestActivity({ id: 'act-2', name: 'Lunch Ride', type: 'Ride' })
@@ -212,12 +213,34 @@ describe('DetailsScreen', () => {
       expect(confirmDeleteButton.style).toBe('destructive');
 
       // Trigger Delete
-      act(() => {
-        confirmDeleteButton.onPress();
+      await act(async () => {
+        await confirmDeleteButton.onPress();
       });
 
       expect(mockDeleteActivity).toHaveBeenCalledWith(mockActivities[0]);
       expect(mockDeleteStreamFiles).toHaveBeenCalledWith('act-1');
+    });
+
+    it('reports a failed deletion and keeps the stream files', async () => {
+      mockDeleteActivity.mockResolvedValueOnce(false);
+      const { getByTestId } = await renderScreen();
+
+      fireEvent.press(getByTestId('delete-btn-act-1'));
+      const alertButtons = (Alert.alert as jest.Mock).mock.calls[0][2];
+      const confirmDeleteButton = alertButtons.find(
+        (btn: { text: string }) => btn.text === 'Delete'
+      );
+
+      await act(async () => {
+        await confirmDeleteButton.onPress();
+      });
+
+      expect(mockDeleteActivity).toHaveBeenCalledWith(mockActivities[0]);
+      expect(mockDeleteStreamFiles).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Could not delete activity',
+        'The activity was kept because its deletion could not be saved. Please try again.'
+      );
     });
   });
 

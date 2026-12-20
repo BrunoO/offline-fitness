@@ -1074,14 +1074,28 @@ export function DetailsScreen({ navigation, route }: Readonly<DetailsScreenProps
             text: 'Delete',
             style: 'destructive',
             onPress: () => {
-              deleteActivity(activity);
-              try {
-                deleteStreamFiles(activity.id);
-              } catch (error) {
-                // The service already logged the detail; a failed stream cleanup must
-                // not blow up the user-facing delete action.
-                simpleLogger.error('Failed to delete stream files for deleted activity', error);
-              }
+              void (async () => {
+                let deleted = false;
+                try {
+                  deleted = await deleteActivity(activity);
+                } catch (error) {
+                  simpleLogger.error('Unexpected error while deleting activity', error);
+                }
+                if (!deleted) {
+                  Alert.alert(
+                    'Could not delete activity',
+                    'The activity was kept because its deletion could not be saved. Please try again.'
+                  );
+                  return;
+                }
+                try {
+                  deleteStreamFiles(activity.id);
+                } catch (error) {
+                  // The service already logged the detail; a failed stream cleanup must
+                  // not blow up the user-facing delete action.
+                  simpleLogger.error('Failed to delete stream files for deleted activity', error);
+                }
+              })();
             }
           }
         ]

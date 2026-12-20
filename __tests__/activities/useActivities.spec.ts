@@ -85,9 +85,11 @@ describe('useActivities', () => {
     });
 
     // Delete activity
-    act(() => {
-      void result.current.deleteActivity(mockActivities[0]);
+    let deleted = false;
+    await act(async () => {
+      deleted = await result.current.deleteActivity(mockActivities[0]);
     });
+    expect(deleted).toBe(true);
 
     await waitFor(() => {
       expect(mockStorage.removeActivity).toHaveBeenCalledWith(mockActivities[0]);
@@ -114,11 +116,36 @@ describe('useActivities', () => {
       expect(result.current.globalActivities).toHaveLength(2);
     });
 
+    let deleted = true;
     await act(async () => {
-      await result.current.deleteActivity(mockActivities[0]);
+      deleted = await result.current.deleteActivity(mockActivities[0]);
     });
 
+    expect(deleted).toBe(false);
     expect(mockStorage.removeActivity).not.toHaveBeenCalled();
+    expect(result.current.globalActivities).toHaveLength(2);
+  });
+
+  it('should return false and keep the activity when local removal fails', async () => {
+    mockStorage.getAllActivitiesKeys.mockResolvedValue(['1', '2']);
+    mockStorage.loadAllActivities.mockResolvedValue(mockActivities);
+    mockStorage.removeActivity.mockRejectedValueOnce(new Error('storage unavailable'));
+
+    const { result } = renderHook(() => useActivities());
+
+    await act(async () => {
+      await result.current.reloadActivitiesFromLocalStorage();
+    });
+    await waitFor(() => {
+      expect(result.current.globalActivities).toHaveLength(2);
+    });
+
+    let deleted = true;
+    await act(async () => {
+      deleted = await result.current.deleteActivity(mockActivities[0]);
+    });
+
+    expect(deleted).toBe(false);
     expect(result.current.globalActivities).toHaveLength(2);
   });
 

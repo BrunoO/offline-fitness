@@ -11,7 +11,7 @@ type ActivitiesDataContextType = {
   myActivitiesDiscovered: Set<string>;
   addActivity: (activity: Activity) => Promise<void>;
   updateActivity: (activity: Activity, patch: Partial<Activity>) => Promise<void>;
-  deleteActivity: (activity: Activity) => void;
+  deleteActivity: (activity: Activity) => Promise<boolean>;
   setGlobalActivities: React.Dispatch<React.SetStateAction<Activity[]>>;
   setTotalActivitiesStored: React.Dispatch<React.SetStateAction<number>>;
 };
