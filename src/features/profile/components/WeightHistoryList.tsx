@@ -91,6 +91,7 @@ export function WeightHistoryList({
       <Text style={styles.entriesSubtitle}>Tap an entry to edit</Text>
       <FlatList
         data={entries}
+        extraData={entries}
         keyExtractor={weightKeyExtractor}
         renderItem={renderEntry}
         style={styles.entriesList}

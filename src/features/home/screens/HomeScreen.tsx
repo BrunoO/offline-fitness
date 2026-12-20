@@ -603,6 +603,14 @@ export function HomeScreen({ navigation }: Readonly<HomeScreenProps>): React.JSX
     hasHomeStreamRef.current = Boolean(homeScreenStream?.stream);
   }, [homeScreenStream]);
 
+  // If the stream finishes loading while Home is already focused, bump the map key so
+  // the minimap remounts with the new stream (focus alone will not re-run for this).
+  useEffect(() => {
+    if (homeScreenStream?.stream) {
+      setMapRefreshKey(prev => prev + 1);
+    }
+  }, [homeScreenStream]);
+
   // Handle screen focus to refresh map if needed
   useFocusEffect(
     React.useCallback(() => {

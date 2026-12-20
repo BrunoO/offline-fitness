@@ -10,7 +10,7 @@ import {
 } from '@/shared/utils/activityDates';
 import { activityIsoWeekKey, isoWeekKeyFromDateString } from '@/shared/utils/isoWeek';
 import { getISOWeekNumber } from '@/shared/utils/utils';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Calendar, DateData } from 'react-native-calendars';
 
@@ -67,6 +67,19 @@ export function ActivityCalendarPeriod({
     }
   }, [navigation]);
 
+  // Track the device-local "today" so a calendar left mounted overnight rolls over at
+  // local midnight instead of keeping yesterday's highlight and today ring.
+  const [today, setToday] = useState<string>(() => deviceTodayLocalDateString());
+  useEffect(() => {
+    const refreshToday = () => setToday(deviceTodayLocalDateString());
+    refreshToday();
+    const now = new Date();
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const delayMs = Math.max(1000, nextMidnight.getTime() - now.getTime());
+    const timer = setTimeout(refreshToday, delayMs);
+    return () => clearTimeout(timer);
+  }, [today]);
+
   // Heavy calendar marking (activity grouping, streak detection, goal evaluation)
   // is O(n log n) over activities; memoize so it only re-runs when its inputs
   // change instead of every render (the React Compiler cannot see across the
@@ -102,9 +115,6 @@ export function ActivityCalendarPeriod({
     }
 
     const marks: Record<string, PeriodMarking> = {};
-
-    // Get today's date in YYYY-MM-DD format (device-local "today" is correct here)
-    const today = deviceTodayLocalDateString();
 
     // Pre-process activities by athlete-local date
     const activitiesByDate: { [key: string]: Activity[] } = {};
@@ -208,7 +218,7 @@ export function ActivityCalendarPeriod({
     }
 
     return marks;
-  }, [activities, theme, weeklyGoal]);
+  }, [activities, theme, weeklyGoal, today]);
 
   // O(1) selected-date overlay so tapping a day never recomputes historical streaks/goals.
   const markedDates = useMemo(() => {

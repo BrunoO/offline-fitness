@@ -331,6 +331,24 @@ describe('pullBackupNow (restore)', () => {
     expect(summary.errors[0]).toContain('bad.json');
   });
 
+  it('does not report activities as restored when storing the batch fails', async () => {
+    mockTransport.getDavFile.mockImplementation(async (_config, ...segments) => {
+      const name = segments[segments.length - 1];
+      if (name === 'sync-state.json') {
+        return JSON.stringify({ activityMd5: { 'good.json': 'x' }, streamMd5: {} });
+      }
+      return JSON.stringify(makeActivity('good'));
+    });
+    mockStorage.getAllActivitiesKeys.mockResolvedValue([]);
+    mockStorage.storeMultiActivities.mockRejectedValueOnce(new Error('disk full'));
+
+    const summary = await pullBackupNow();
+
+    expect(summary.restoredActivities).toBe(0);
+    expect(summary.restoredActivityIds).toEqual([]);
+    expect(summary.errors.length).toBeGreaterThan(0);
+  });
+
   it('writes restored activities in batches, not one storage call each', async () => {
     // 250 remote activities is the shape of a real seeded collection; the
     // point of the batching is that the phone never pays a native round trip

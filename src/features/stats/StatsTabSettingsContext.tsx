@@ -22,6 +22,29 @@ type SettingsContextType = {
   setWeeklyGoal: (value: string) => void;
 };
 
+const weeklyGoalKey = 'userWeeklyGoal';
+
+async function loadJsonSetting<T>(key: string, apply: (value: T) => void): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    if (raw !== null) {
+      apply(JSON.parse(raw) as T);
+    }
+  } catch (error) {
+    // One corrupt or unreadable setting must not discard every later setting.
+    simpleLogger.error(`Failed to load stored setting ${key}:`, error);
+  }
+}
+
+async function loadRawSetting(key: string): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(key);
+  } catch (error) {
+    simpleLogger.error(`Failed to load stored setting ${key}:`, error);
+    return null;
+  }
+}
+
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
 /**
@@ -41,23 +64,11 @@ export const SettingsProvider: React.FC<PropsWithChildren> = ({ children }) => {
 
   useEffect(() => {
     const loadSettings = async () => {
-      const storedNumberRecentWeeks = await AsyncStorage.getItem('numberRecentWeeks');
-      if (storedNumberRecentWeeks) {
-        setNumberRecentWeeks(JSON.parse(storedNumberRecentWeeks));
-      }
-      const storedNumberRecentMonths = await AsyncStorage.getItem('numberRecentMonths');
-      if (storedNumberRecentMonths) {
-        setNumberRecentMonths(JSON.parse(storedNumberRecentMonths));
-      }
-      const storedUseElapsedTime = await AsyncStorage.getItem('useElapsedTime');
-      if (storedUseElapsedTime) {
-        setUseElapsedTime(JSON.parse(storedUseElapsedTime));
-      }
-      const storedMergeSimilarActivities = await AsyncStorage.getItem('mergeSimilarActivities');
-      if (storedMergeSimilarActivities) {
-        setMergeSimilarActivities(JSON.parse(storedMergeSimilarActivities));
-      }
-      const storedWeeklyGoal = await AsyncStorage.getItem('userWeeklyGoal');
+      await loadJsonSetting<number>('numberRecentWeeks', setNumberRecentWeeks);
+      await loadJsonSetting<number>('numberRecentMonths', setNumberRecentMonths);
+      await loadJsonSetting<boolean>('useElapsedTime', setUseElapsedTime);
+      await loadJsonSetting<boolean>('mergeSimilarActivities', setMergeSimilarActivities);
+      const storedWeeklyGoal = await loadRawSetting(weeklyGoalKey);
       if (storedWeeklyGoal !== null) {
         setWeeklyGoal(storedWeeklyGoal);
       }

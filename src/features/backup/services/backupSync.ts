@@ -751,13 +751,23 @@ async function pullBackup(
   // per-item native round-trip cost that pass 1 of the archive importer was
   // rewritten to avoid, and this loop was left behind by that change.
   const pendingWrites: Activity[] = [];
+  const recordStoredActivities = (batch: Activity[]): void => {
+    for (const activity of batch) {
+      summary.restoredActivities += 1;
+      summary.restoredActivityIds.push(activity.id);
+    }
+  };
   const flushWrites = async (flushRemainder: boolean): Promise<void> => {
     while (pendingWrites.length >= ACTIVITY_BATCH_SIZE) {
+      const batch = pendingWrites.splice(0, ACTIVITY_BATCH_SIZE);
       // eslint-disable-next-line no-await-in-loop -- sequential batch flush
-      await Storage.storeMultiActivities(pendingWrites.splice(0, ACTIVITY_BATCH_SIZE)); // NOSONAR - sequential batch flush
+      await Storage.storeMultiActivities(batch); // NOSONAR - sequential batch flush
+      recordStoredActivities(batch);
     }
     if (flushRemainder && pendingWrites.length > 0) {
-      await Storage.storeMultiActivities(pendingWrites.splice(0));
+      const batch = pendingWrites.splice(0);
+      await Storage.storeMultiActivities(batch);
+      recordStoredActivities(batch);
     }
   };
   await runWithConcurrency(remoteActivities, SYNC_CONCURRENCY, async name => {
@@ -779,10 +789,9 @@ async function pullBackup(
           throw new Error('downloaded file is not a valid activity');
         }
         pendingWrites.push(activity);
-        summary.restoredActivities += 1;
-        summary.restoredActivityIds.push(activity.id);
         // splice() is synchronous, so concurrent flushes take disjoint
         // batches; a batch can end up smaller than the size, which is fine.
+        // Restored counts/ids are recorded only once the batch is durably stored.
         await flushWrites(false);
       }
     } catch (error) {
@@ -791,7 +800,11 @@ async function pullBackup(
     activityDone += 1;
     onProgress?.({ phase: 'activities', done: activityDone, total: remoteActivities.length });
   });
-  await flushWrites(true);
+  try {
+    await flushWrites(true);
+  } catch (error) {
+    summary.errors.push(`activities: ${describeError(error)}`);
+  }
 
   const streamsFolder = new Directory(Paths.document, APP_CONFIG.STREAMS_FOLDER);
   if (!streamsFolder.exists) streamsFolder.create();
