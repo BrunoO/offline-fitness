@@ -56,18 +56,7 @@ private class PreparedTrack(
   val prefixCounts: IntArray
 )
 
-/** Custom camera pose retained across container rebuilds (2.5D render-mode round-trip). */
-private class SavedCustomPose(
-  val poseKey: String?,
-  val trackSignature: Long?,
-  val tiltDegrees: Double,
-  val rangeMeters: Double,
-  val rollDegrees: Double,
-  val headingDegrees: Double,
-  val panOffset: FlyoverMath.CameraPanOffset,
-  val centerAltitudeOffsetMeters: Double,
-  val altitudeMode: Int?
-)
+
 
 class GoogleMap3DContainer(
   context: Context,
@@ -573,41 +562,42 @@ class GoogleMap3DContainer(
   }
 
   private fun canCaptureCustomPoseNow(): Boolean =
-    googleMap3D != null &&
-      currentTrack.size >= 2 &&
-      !isInitialGliding &&
-      !isOrbitingFinish
+    CustomCameraPoseRules.canCapture(
+      hasMap = googleMap3D != null,
+      trackPointCount = currentTrack.size,
+      isInitialGliding = isInitialGliding,
+      isOrbitingFinish = isOrbitingFinish
+    )
 
   private fun saveCustomPoseToCache() {
     if (!isCustomCameraMode || !hasCapturedCustomPose) return
-    savedCustomPose = SavedCustomPose(
+    customPoseCache.save(
       poseKey = customPoseKey,
       trackSignature = lastCoordinatesSignature,
-      tiltDegrees = cameraTilt,
-      rangeMeters = cameraRange,
-      rollDegrees = cameraRoll,
-      headingDegrees = if (hasSmoothedHeading) smoothedHeadingDegrees else 0.0,
-      panOffset = customCameraPanOffset,
-      centerAltitudeOffsetMeters = customCenterAltitudeOffsetMeters,
-      altitudeMode = customAltitudeMode
+      pose = CapturedCustomPose(
+        tiltDegrees = cameraTilt,
+        rangeMeters = cameraRange,
+        rollDegrees = cameraRoll,
+        headingDegrees = if (hasSmoothedHeading) smoothedHeadingDegrees else 0.0,
+        panOffset = customCameraPanOffset,
+        centerAltitudeOffsetMeters = customCenterAltitudeOffsetMeters,
+        altitudeMode = customAltitudeMode
+      )
     )
   }
 
   private fun tryRestoreCustomPose(): Boolean {
     if (isCustomCameraMode && hasCapturedCustomPose) return true
-    val saved = savedCustomPose ?: return false
-    if (saved.poseKey != customPoseKey) return false
-    val signature = lastCoordinatesSignature ?: return false
-    if (saved.trackSignature != signature) return false
+    val pose = customPoseCache.restore(customPoseKey, lastCoordinatesSignature) ?: return false
 
-    cameraTilt = saved.tiltDegrees.coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES)
-    cameraRange = saved.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
-    cameraRoll = ((saved.rollDegrees % 360.0) + 360.0) % 360.0
-    smoothedHeadingDegrees = normalizeBearing(saved.headingDegrees)
+    cameraTilt = pose.tiltDegrees.coerceIn(MIN_TILT_DEGREES, MAX_TILT_DEGREES)
+    cameraRange = pose.rangeMeters.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS)
+    cameraRoll = CustomCameraPoseRules.normalizeRoll(pose.rollDegrees)
+    smoothedHeadingDegrees = normalizeBearing(pose.headingDegrees)
     hasSmoothedHeading = true
-    customCameraPanOffset = saved.panOffset
-    customCenterAltitudeOffsetMeters = saved.centerAltitudeOffsetMeters
-    customAltitudeMode = saved.altitudeMode
+    customCameraPanOffset = pose.panOffset
+    customCenterAltitudeOffsetMeters = pose.centerAltitudeOffsetMeters
+    customAltitudeMode = pose.altitudeMode
     renderedTilt = cameraTilt
     renderedRange = cameraRange
     hasCapturedCustomPose = true
@@ -618,10 +608,7 @@ class GoogleMap3DContainer(
   fun setCustomPoseKey(key: String?) {
     if (key == customPoseKey) return
     customPoseKey = key
-    val saved = savedCustomPose
-    if (saved != null && saved.poseKey != key) {
-      savedCustomPose = null
-    }
+    customPoseCache.clearIfKeyDiffers(key)
     if (isCustomCameraMode && !hasCapturedCustomPose && tryRestoreCustomPose()) {
       if (canCaptureCustomPoseNow()) {
         snapCameraToCurrentDistance()
@@ -704,7 +691,7 @@ class GoogleMap3DContainer(
     if (!enabled) {
       hasCapturedCustomPose = false
       pendingCustomCapture = false
-      savedCustomPose = null
+      customPoseCache.clear()
     }
     if (enabled == isCustomCameraMode) return
     isCustomCameraMode = enabled
@@ -765,7 +752,7 @@ class GoogleMap3DContainer(
       ?.let { cameraRange = it.coerceIn(MIN_RANGE_METERS, MAX_RANGE_METERS) }
     currentCamera.roll
       ?.takeIf { it.isFinite() }
-      ?.let { cameraRoll = ((it % 360.0) + 360.0) % 360.0 }
+      ?.let { cameraRoll = CustomCameraPoseRules.normalizeRoll(it) }
     val capturedHeading = currentCamera.heading?.takeIf { it.isFinite() }
       ?: if (hasSmoothedHeading) smoothedHeadingDegrees else 0.0
     smoothedHeadingDegrees = normalizeBearing(capturedHeading)
@@ -1164,8 +1151,11 @@ class GoogleMap3DContainer(
     if (currentTrack.size < 2) return
     stopInitialGlide()
     val sampled = sampleTrackAtDistance(currentDistanceMeters)
-    val preserveCustomHeading =
-      isCustomCameraMode && hasCapturedCustomPose && hasSmoothedHeading
+    val preserveCustomHeading = CustomCameraPoseRules.shouldPreserveHeading(
+      isCustomMode = isCustomCameraMode,
+      hasCapturedPose = hasCapturedCustomPose,
+      hasSmoothedHeading = hasSmoothedHeading
+    )
     val heading = if (preserveCustomHeading) {
       smoothedHeadingDegrees
     } else {
@@ -1542,8 +1532,11 @@ class GoogleMap3DContainer(
       computeCurvatureFactor(currentDistanceMeters, currentLatitude, currentLongitude)
     }
     val reactiveTargets = computeTerrainReactiveCameraTargets(currentDistanceMeters, curvatureFactor)
-    val preserveCustomHeading =
-      isCustomCameraMode && hasCapturedCustomPose && hasSmoothedHeading
+    val preserveCustomHeading = CustomCameraPoseRules.shouldPreserveHeading(
+      isCustomMode = isCustomCameraMode,
+      hasCapturedPose = hasCapturedCustomPose,
+      hasSmoothedHeading = hasSmoothedHeading
+    )
     val targetHeading = if (preserveCustomHeading) {
       smoothedHeadingDegrees
     } else {
@@ -1876,7 +1869,7 @@ class GoogleMap3DContainer(
     private const val FINISH_MARKER_HEIGHT_METERS = 55.0
 
     private var activeInstance: GoogleMap3DContainer? = null
-    private var savedCustomPose: SavedCustomPose? = null
+    private val customPoseCache = CustomCameraPoseCache()
     private var sharedMap3DView: Map3DView? = null
     private var sharedGoogleMap3D: GoogleMap3D? = null
     private var sharedHostActivity: WeakReference<Activity>? = null
