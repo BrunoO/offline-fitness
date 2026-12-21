@@ -212,6 +212,45 @@ class FlyoverMathTest {
   }
 
   @Test
+  fun computeDioramaFraming_centersOnBoundingBoxAndFitsDiagonal() {
+    assertEquals(null, FlyoverMath.computeDioramaFraming(emptyList()))
+    assertEquals(
+      null,
+      FlyoverMath.computeDioramaFraming(listOf(TrackPoint(45.0, 6.0, 100.0)))
+    )
+
+    val framing = FlyoverMath.computeDioramaFraming(
+      listOf(
+        TrackPoint(45.0, 6.0, 100.0),
+        TrackPoint(45.01, 6.01, 200.0)
+      )
+    )!!
+    assertEquals(45.005, framing.centerLatitude, 1e-9)
+    assertEquals(6.005, framing.centerLongitude, 1e-9)
+    assertEquals(150.0, framing.centerAltitudeMeters, 1e-9)
+    assertEquals(90.0, framing.baseHeadingDegrees, 0.0)
+    val northMeters = 0.01 * 111_320.0
+    val eastMeters = 0.01 * 111_320.0 * kotlin.math.cos(Math.toRadians(45.005))
+    val expectedRange = kotlin.math.sqrt(
+      eastMeters * eastMeters + northMeters * northMeters
+    ) * 2.2
+    assertEquals(expectedRange, framing.rangeMeters, 1e-6)
+  }
+
+  @Test
+  fun computeDioramaFraming_handlesAntimeridianAndMinimumRange() {
+    val framing = FlyoverMath.computeDioramaFraming(
+      listOf(
+        TrackPoint(45.0, 179.999, 100.0),
+        TrackPoint(45.0005, -179.999, 120.0)
+      )
+    )!!
+    assertTrue(kotlin.math.abs(kotlin.math.abs(framing.centerLongitude) - 180.0) < 1e-9)
+    assertEquals(0.0, framing.baseHeadingDegrees, 0.0)
+    assertEquals(900.0, framing.rangeMeters, 1e-9)
+  }
+
+  @Test
   fun bearingAndAngleWrapping_handleNorthCrossingCorrectly() {
     val origin = TrackPoint(45.0, 6.0, 0.0)
     val north = TrackPoint(45.01, 6.0, 0.0)

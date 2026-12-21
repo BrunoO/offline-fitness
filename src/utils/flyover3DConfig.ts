@@ -1,4 +1,4 @@
-export type Flyover3DCameraPreset = 'drone' | 'helicopter' | 'chase' | 'custom';
+export type Flyover3DCameraPreset = 'drone' | 'helicopter' | 'chase' | 'diorama' | 'custom';
 
 export interface Sport3DProfile {
   baseRangeMeters: number;
@@ -31,6 +31,13 @@ const FLYOVER_3D_PRESETS: Record<Flyover3DCameraPreset, Flyover3DCameraPresetSpe
     tiltDegrees: 72,
     rangeScale: 0.55
   },
+  // The native map frames the whole route for Diorama and replaces these placeholders.
+  diorama: {
+    id: 'diorama',
+    label: 'Diorama',
+    tiltDegrees: 50,
+    rangeScale: 2.2
+  },
   // The native map replaces these placeholder values with the live camera pose in Custom mode.
   custom: {
     id: 'custom',
@@ -43,7 +50,8 @@ const FLYOVER_3D_PRESETS: Record<Flyover3DCameraPreset, Flyover3DCameraPresetSpe
 export const NEXT_3D_CAMERA_PRESET: Record<Flyover3DCameraPreset, Flyover3DCameraPreset> = {
   drone: 'helicopter',
   helicopter: 'chase',
-  chase: 'custom',
+  chase: 'diorama',
+  diorama: 'custom',
   custom: 'drone'
 };
 

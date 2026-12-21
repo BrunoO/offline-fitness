@@ -34,9 +34,8 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
   - Add a quick mode toggle to color incremental 3D track chunks by local grade (green flat → amber climb → crimson `> 10%`, blue descent), heart-rate zone, or speed/pace instead of a single palette color.
   - Zero new native dependencies (uses existing chunked polyline rendering).
 
-- [ ] **3D "Diorama" Overview Orbit**
-  - Pull back to frame the entire activity bounding box in 3D and slowly orbit it (`flyCameraAround`), turning the full route into a tabletop 3D topographic relief map.
-  - Useful both as a dedicated camera mode and as an alternative end-of-flyover showcase.
+- [x] **3D "Diorama" Overview Orbit**
+  - Dedicated `Diorama` preset frames the whole activity bounding box in 3D with a 50° oblique camera, full ground-clamped route polyline, milestone markers and a slow 8°/s Choreographer orbit around the route center. Playback/seek stay usable without moving the overview camera; touch stops the orbit for free-look. (An end-of-flyover showcase variant remains optional.)
 
 - [ ] **Auto-detected Climb Callouts ("Tour de France" style)**
   - Detect major climbs (e.g. `≥ 150 m` gain at `≥ 5%` average grade) and place extruded 3D pins (`Climb · 6.4 km @ 7.2% · +460 m`).
@@ -56,7 +55,7 @@ Reference and tracking list for Android Google Maps 3D flyover (`modules/google-
   - Heuristic mapping: short/steep or rugged tracks → chase (close, steep tilt); long flat rides → helicopter (wide, oblique); mountainous → more oblique + wider range; mixed → drone default.
   - Could auto-select the starting preset and seed the terrain-reactive camera baseline, while still letting the user cycle presets manually.
 
-- [ ] **3D glTF/GLB Avatar (`GoogleMap3D.addModel`)** *(blocked on SDK)*
+- [ ] **3D glTF/GLB Avatar (`GoogleMap3D.addModel`)** _(blocked on SDK)_
   - Render a 3D cyclist/runner/hiker model at the leading edge once `play-services-maps3d` supports smooth in-place position/heading updates without fade remanence.
 
 - [x] **Preserve Custom camera framing across pause & resume (pinch, tilt, and pan)**

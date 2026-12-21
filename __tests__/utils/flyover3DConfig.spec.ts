@@ -37,6 +37,7 @@ describe('flyover3DConfig', () => {
     const drone = resolve3DCameraParams(profile, 'drone');
     const heli = resolve3DCameraParams(profile, 'helicopter');
     const chase = resolve3DCameraParams(profile, 'chase');
+    const diorama = resolve3DCameraParams(profile, 'diorama');
     const custom = resolve3DCameraParams(profile, 'custom');
 
     expect(drone).toEqual({ tilt: 65, range: 850, label: 'Drone' });
@@ -44,11 +45,13 @@ describe('flyover3DConfig', () => {
     expect(heli.range).toBeGreaterThan(drone.range);
     expect(chase.tilt).toBe(72);
     expect(chase.range).toBeLessThan(drone.range);
+    expect(diorama).toEqual({ tilt: 50, range: 1870, label: 'Diorama' });
     expect(custom).toEqual({ tilt: 65, range: 850, label: 'Custom' });
 
     expect(NEXT_3D_CAMERA_PRESET.drone).toBe('helicopter');
     expect(NEXT_3D_CAMERA_PRESET.helicopter).toBe('chase');
-    expect(NEXT_3D_CAMERA_PRESET.chase).toBe('custom');
+    expect(NEXT_3D_CAMERA_PRESET.chase).toBe('diorama');
+    expect(NEXT_3D_CAMERA_PRESET.diorama).toBe('custom');
     expect(NEXT_3D_CAMERA_PRESET.custom).toBe('drone');
   });
 

@@ -63,6 +63,74 @@ internal object FlyoverMath {
 
   val ZERO_CAMERA_PAN_OFFSET = CameraPanOffset(eastMeters = 0.0, northMeters = 0.0)
 
+  /** Whole-route framing for the 3D Diorama overview camera. */
+  data class DioramaFraming(
+    val centerLatitude: Double,
+    val centerLongitude: Double,
+    val centerAltitudeMeters: Double,
+    val rangeMeters: Double,
+    val baseHeadingDegrees: Double
+  )
+
+  private const val METERS_PER_DEGREE_LATITUDE = 111_320.0
+  private const val DIORAMA_RANGE_FACTOR = 2.2
+  private const val DIORAMA_MIN_RANGE_METERS = 900.0
+  private const val DIORAMA_MAX_RANGE_METERS = 5_000_000.0
+
+  /**
+   * Frames the full track as a high-angle 3D overview: bounding-box midpoint,
+   * midpoint altitude, a conservative range derived from the projected diagonal
+   * and an initial heading that lays the route's long axis across the screen.
+   */
+  fun computeDioramaFraming(points: List<TrackPoint>): DioramaFraming? {
+    if (points.size < 2) return null
+    val reference = points.first()
+    if (!reference.latitude.isFinite() || !reference.longitude.isFinite()) return null
+
+    var minLatitude = reference.latitude
+    var maxLatitude = reference.latitude
+    var minLongitudeDelta = 0.0
+    var maxLongitudeDelta = 0.0
+    var minAltitude = Double.POSITIVE_INFINITY
+    var maxAltitude = Double.NEGATIVE_INFINITY
+    var hasAltitude = false
+
+    for (point in points) {
+      if (!point.latitude.isFinite() || !point.longitude.isFinite()) continue
+      minLatitude = min(minLatitude, point.latitude)
+      maxLatitude = max(maxLatitude, point.latitude)
+      val longitudeDelta = shortestSignedAngularDelta(reference.longitude, point.longitude)
+      minLongitudeDelta = min(minLongitudeDelta, longitudeDelta)
+      maxLongitudeDelta = max(maxLongitudeDelta, longitudeDelta)
+      if (point.altitude.isFinite()) {
+        minAltitude = min(minAltitude, point.altitude)
+        maxAltitude = max(maxAltitude, point.altitude)
+        hasAltitude = true
+      }
+    }
+
+    val centerLatitude = (minLatitude + maxLatitude) / 2.0
+    val centerLongitude = normalizeLongitude(
+      reference.longitude + (minLongitudeDelta + maxLongitudeDelta) / 2.0
+    )
+    val northMeters = (maxLatitude - minLatitude) * METERS_PER_DEGREE_LATITUDE
+    val eastMeters = (maxLongitudeDelta - minLongitudeDelta) *
+      METERS_PER_DEGREE_LATITUDE *
+      kotlin.math.abs(cos(Math.toRadians(centerLatitude)))
+    val diagonal = sqrt(eastMeters * eastMeters + northMeters * northMeters)
+    val rangeMeters = (diagonal * DIORAMA_RANGE_FACTOR)
+      .coerceIn(DIORAMA_MIN_RANGE_METERS, DIORAMA_MAX_RANGE_METERS)
+    val baseHeadingDegrees = if (eastMeters >= northMeters) 0.0 else 90.0
+
+    return DioramaFraming(
+      centerLatitude = centerLatitude,
+      centerLongitude = centerLongitude,
+      centerAltitudeMeters = if (hasAltitude) (minAltitude + maxAltitude) / 2.0 else 0.0,
+      rangeMeters = rangeMeters,
+      baseHeadingDegrees = baseHeadingDegrees
+    )
+  }
+
   fun haversineMeters(lat1Deg: Double, lon1Deg: Double, lat2Deg: Double, lon2Deg: Double): Double {
     val lat1 = Math.toRadians(lat1Deg)
     val lat2 = Math.toRadians(lat2Deg)

@@ -76,6 +76,7 @@ class GoogleMap3DContainer(
   private val recentChunkPolylines = mutableListOf<Polyline>()
   private val pendingRemovalPolylines = mutableListOf<Polyline>()
   private val recentChunkPath = ArrayList<LatLngAltitude>()
+  private var dioramaPolyline: Polyline? = null
   private var hasTrackAltitude: Boolean = false
   private var renderedCenterAltitude: Double = 0.0
   private var drawnUpToDistanceMeters: Double = 0.0
@@ -125,6 +126,11 @@ class GoogleMap3DContainer(
   private var cameraRoll: Double = 0.0
   private var customCameraPanOffset = FlyoverMath.ZERO_CAMERA_PAN_OFFSET
   private var isCustomCameraMode: Boolean = false
+  private var isDioramaMode: Boolean = false
+  private var isDioramaOrbitRunning: Boolean = false
+  private var dioramaFraming: FlyoverMath.DioramaFraming? = null
+  private var dioramaHeadingDegrees: Double = 0.0
+  private var lastDioramaFrameNanos: Long = 0L
   private var hasCapturedCustomPose: Boolean = false
   private var pendingCustomCapture: Boolean = false
   private var customPoseKey: String? = null
@@ -189,6 +195,10 @@ class GoogleMap3DContainer(
 
   private val initialGlideCallback = Choreographer.FrameCallback { frameTimeNanos ->
     onInitialGlideFrame(frameTimeNanos)
+  }
+
+  private val dioramaOrbitCallback = Choreographer.FrameCallback { frameTimeNanos ->
+    onDioramaOrbitFrame(frameTimeNanos)
   }
 
   init {
@@ -276,6 +286,9 @@ class GoogleMap3DContainer(
       if (isOrbitingFinish) {
         stopFinishOrbit()
       }
+      if (isDioramaMode) {
+        stopDioramaOrbit()
+      }
       if (isAnimating && desiredPlaying) {
         desiredPlaying = false
         pauseAnimationInternal()
@@ -300,6 +313,9 @@ class GoogleMap3DContainer(
     mainHandler.post {
       if (isDestroyed) return@post
       startAndResumeMap()
+      if (isDioramaMode && !isDioramaOrbitRunning && currentTrack.size >= 2 && googleMap3D != null) {
+        if (dioramaFraming == null) applyDioramaFraming(resetHeading = true) else startDioramaOrbit()
+      }
       if (desiredPlaying && !isAnimating && !isCompleted && currentTrack.size >= 2 && googleMap3D != null) {
         resumeFlyoverFromCurrentDistance()
       }
@@ -374,6 +390,7 @@ class GoogleMap3DContainer(
     latestPreparedTrack = null
     parseExecutor.shutdownNow()
     stopFrameLoop()
+    stopDioramaOrbit()
     mainHandler.removeCallbacksAndMessages(null)
 
     if (isLifecycleRegistered) {
@@ -389,6 +406,7 @@ class GoogleMap3DContainer(
     }
 
     clearTraveledPolylines()
+    removeDioramaPolyline()
     clearMilestoneMarkers()
     googleMap3D = null
 
@@ -554,6 +572,9 @@ class GoogleMap3DContainer(
     val parsed = parseColorOrDefault(colorHex, DEFAULT_STROKE_COLOR)
     if (parsed == strokeColorInt) return
     strokeColorInt = parsed
+    if (isDioramaMode) {
+      rebuildDioramaPolyline()
+    }
     if (traveledPolylines.isNotEmpty() || recentChunkPolylines.isNotEmpty()) {
       rebuildTraveledPolylineAtDistance(currentDistanceMeters)
     }
@@ -564,6 +585,9 @@ class GoogleMap3DContainer(
     val nextWidth = rawWidth.coerceIn(1.0, 64.0)
     if (nextWidth == strokeWidthPx) return
     strokeWidthPx = nextWidth
+    if (isDioramaMode) {
+      rebuildDioramaPolyline()
+    }
     if (traveledPolylines.isNotEmpty() || recentChunkPolylines.isNotEmpty()) {
       rebuildTraveledPolylineAtDistance(currentDistanceMeters)
     }
@@ -579,12 +603,13 @@ class GoogleMap3DContainer(
   }
 
   private fun canCaptureCustomPoseNow(): Boolean =
-    CustomCameraPoseRules.canCapture(
-      hasMap = googleMap3D != null,
-      trackPointCount = currentTrack.size,
-      isInitialGliding = isInitialGliding,
-      isOrbitingFinish = isOrbitingFinish
-    )
+    !isDioramaMode &&
+      CustomCameraPoseRules.canCapture(
+        hasMap = googleMap3D != null,
+        trackPointCount = currentTrack.size,
+        isInitialGliding = isInitialGliding,
+        isOrbitingFinish = isOrbitingFinish
+      )
 
   private fun saveCustomPoseToCache() {
     if (!isCustomCameraMode || !hasCapturedCustomPose) return
@@ -639,7 +664,7 @@ class GoogleMap3DContainer(
       return
     }
     if (playing) {
-      if (isCustomCameraMode && !isCompleted) {
+      if (isCustomCameraMode && !isCompleted && !isDioramaMode) {
         if (canCaptureCustomPoseNow()) {
           captureCustomCameraPose()
         } else if (CustomCameraPoseRules.shouldClearPendingOnDiveInterrupt(
@@ -656,11 +681,12 @@ class GoogleMap3DContainer(
         }
       }
       if (isCompleted) {
-        val captureReplayStart = CustomCameraPoseRules.shouldCaptureAtReplayStart(
-          isCustomMode = isCustomCameraMode,
-          hasCapturedPose = hasCapturedCustomPose,
-          isCompleted = isCompleted
-        )
+        val captureReplayStart = !isDioramaMode &&
+          CustomCameraPoseRules.shouldCaptureAtReplayStart(
+            isCustomMode = isCustomCameraMode,
+            hasCapturedPose = hasCapturedCustomPose,
+            isCompleted = isCompleted
+          )
         // Replay interrupts any finish orbit; stop it before snapping/capturing so an
         // orbit-end deferred capture cannot race the restart.
         stopFinishOrbit()
@@ -668,7 +694,9 @@ class GoogleMap3DContainer(
         isCompleted = false
         resetCameraFraming()
         rebuildTraveledPolylineAtDistance(0.0)
-        snapCameraToCurrentDistance()
+        if (!isDioramaMode) {
+          snapCameraToCurrentDistance()
+        }
         emitProgress(0.0)
         if (captureReplayStart) {
           // A pending Custom selection from the interrupted orbit is resolved at the
@@ -708,6 +736,10 @@ class GoogleMap3DContainer(
     configuredCameraTilt = next
     if (isCustomCameraMode || next == cameraTilt) return
     cameraTilt = next
+    if (isDioramaMode) {
+      renderedTilt = next
+      return
+    }
     if (isInitialGliding) {
       glideEndTilt = next
       return
@@ -724,6 +756,10 @@ class GoogleMap3DContainer(
     configuredCameraRange = next
     if (isCustomCameraMode || next == cameraRange) return
     cameraRange = next
+    if (isDioramaMode) {
+      renderedRange = next
+      return
+    }
     if (isInitialGliding) {
       glideEndRange = next
       return
@@ -750,6 +786,10 @@ class GoogleMap3DContainer(
       customCenterAltitudeOffsetMeters =
         if (hasTrackAltitude) CAMERA_ABSOLUTE_OFFSET_METERS else CAMERA_GROUND_OFFSET_METERS
       customAltitudeMode = null
+      if (isDioramaMode) {
+        // Diorama owns the camera until it exits; setDioramaMode(false) performs capture.
+        return
+      }
       if (tryRestoreCustomPose()) {
         if (canCaptureCustomPoseNow()) {
           snapCameraToCurrentDistance()
@@ -778,11 +818,140 @@ class GoogleMap3DContainer(
       glideEndRange = cameraRange
       return
     }
+    if (isDioramaMode) return
     snapCameraToCurrentDistance()
   }
 
+  fun setDioramaMode(enabled: Boolean) {
+    if (enabled == isDioramaMode) return
+    if (enabled) {
+      isDioramaMode = true
+      stopInitialGlide()
+      stopFinishOrbit()
+      stopDioramaOrbit()
+      removeDioramaPolyline()
+      dioramaFraming = null
+      dioramaHeadingDegrees = 0.0
+      applyDioramaFraming(resetHeading = true)
+      return
+    }
+
+    isDioramaMode = false
+    stopDioramaOrbit()
+    removeDioramaPolyline()
+    dioramaFraming = null
+    resetCameraFraming()
+    if (googleMap3D != null && currentTrack.size >= 2) {
+      snapCameraToCurrentDistance()
+      if (isCustomCameraMode && !hasCapturedCustomPose) {
+        captureCustomCameraPose()
+      }
+      rebuildTraveledPolylineAtDistance(currentDistanceMeters)
+    }
+  }
+
+  private fun applyDioramaFraming(resetHeading: Boolean) {
+    val map = googleMap3D ?: return
+    if (!isDioramaMode || currentTrack.size < 2) return
+    val framing = FlyoverMath.computeDioramaFraming(currentTrack) ?: return
+    dioramaFraming = framing
+    if (resetHeading) {
+      dioramaHeadingDegrees = framing.baseHeadingDegrees
+    }
+    rebuildDioramaPolyline()
+    syncMilestoneMarkers(currentTrack.lastIndex)
+    startDioramaOrbit()
+  }
+
+  private fun removeDioramaPolyline() {
+    val polyline = dioramaPolyline ?: return
+    dioramaPolyline = null
+    try {
+      polyline.remove()
+    } catch (e: Exception) {
+      Log.w(TAG, "Error removing diorama polyline", e)
+    }
+  }
+
+  private fun rebuildDioramaPolyline() {
+    val map = googleMap3D ?: return
+    removeDioramaPolyline()
+    if (!isDioramaMode || sanitizedFullTrackLatLng.size < 2) return
+    val added = try {
+      map.addPolyline(buildPolylineOptions(sanitizedFullTrackLatLng, DIORAMA_POLYLINE_Z_INDEX))
+    } catch (e: Exception) {
+      Log.w(TAG, "Error adding diorama polyline", e)
+      null
+    }
+    if (added != null) {
+      dioramaPolyline = added
+    }
+  }
+
+  private fun buildDioramaCamera(
+    framing: FlyoverMath.DioramaFraming,
+    headingDegrees: Double
+  ): Camera {
+    val altitude = if (hasTrackAltitude) {
+      framing.centerAltitudeMeters + CAMERA_ABSOLUTE_OFFSET_METERS
+    } else {
+      CAMERA_GROUND_OFFSET_METERS
+    }
+    return Camera(
+      LatLngAltitude(framing.centerLatitude, framing.centerLongitude, altitude),
+      normalizeBearing(headingDegrees),
+      DIORAMA_TILT_DEGREES,
+      0.0,
+      framing.rangeMeters,
+      cameraAltitudeMode()
+    )
+  }
+
+  private fun startDioramaOrbit() {
+    val map = googleMap3D ?: return
+    val framing = dioramaFraming ?: return
+    if (!isDioramaMode || currentTrack.size < 2) return
+    isDioramaOrbitRunning = true
+    lastDioramaFrameNanos = 0L
+    try {
+      map.setCamera(buildDioramaCamera(framing, dioramaHeadingDegrees))
+    } catch (e: Exception) {
+      Log.w(TAG, "Error setting diorama camera", e)
+    }
+    Choreographer.getInstance().removeFrameCallback(dioramaOrbitCallback)
+    Choreographer.getInstance().postFrameCallback(dioramaOrbitCallback)
+  }
+
+  private fun stopDioramaOrbit() {
+    isDioramaOrbitRunning = false
+    lastDioramaFrameNanos = 0L
+    Choreographer.getInstance().removeFrameCallback(dioramaOrbitCallback)
+  }
+
+  private fun onDioramaOrbitFrame(frameTimeNanos: Long) {
+    if (isDestroyed || !isDioramaMode || !isDioramaOrbitRunning) return
+    val map = googleMap3D ?: return
+    val framing = dioramaFraming ?: return
+    if (lastDioramaFrameNanos == 0L) {
+      lastDioramaFrameNanos = frameTimeNanos
+    } else {
+      val dtSeconds = ((frameTimeNanos - lastDioramaFrameNanos) / 1_000_000_000.0)
+        .coerceIn(0.0, MAX_FRAME_DT_SECONDS)
+      lastDioramaFrameNanos = frameTimeNanos
+      dioramaHeadingDegrees = normalizeBearing(
+        dioramaHeadingDegrees + DIORAMA_ORBIT_DEGREES_PER_SECOND * dtSeconds
+      )
+    }
+    try {
+      map.setCamera(buildDioramaCamera(framing, dioramaHeadingDegrees))
+    } catch (e: Exception) {
+      Log.w(TAG, "Error updating diorama orbit frame", e)
+    }
+    Choreographer.getInstance().postFrameCallback(dioramaOrbitCallback)
+  }
+
   private fun captureCustomCameraPose(): Boolean {
-    if (isInitialGliding || isOrbitingFinish) return false
+    if (isInitialGliding || isOrbitingFinish || isDioramaMode) return false
     if (googleMap3D == null || currentTrack.size < 2) return false
     val currentCamera = try {
       googleMap3D?.getCamera()
@@ -867,8 +1036,10 @@ class GoogleMap3DContainer(
       isCompleted = false
       resetCameraFraming()
       rebuildTraveledPolylineAtDistance(0.0)
-      snapCameraToCurrentDistance()
-      if (isCustomCameraMode && !hasCapturedCustomPose) {
+      if (!isDioramaMode) {
+        snapCameraToCurrentDistance()
+      }
+      if (isCustomCameraMode && !hasCapturedCustomPose && !isDioramaMode) {
         captureCustomCameraPose()
       }
       emitProgress(0.0)
@@ -897,8 +1068,10 @@ class GoogleMap3DContainer(
       isCompleted = currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS
       resetCameraFraming()
       rebuildTraveledPolylineAtDistance(currentDistanceMeters)
-      snapCameraToCurrentDistance()
-      if (isCustomCameraMode && !hasCapturedCustomPose) {
+      if (!isDioramaMode) {
+        snapCameraToCurrentDistance()
+      }
+      if (isCustomCameraMode && !hasCapturedCustomPose && !isDioramaMode) {
         captureCustomCameraPose()
       }
       emitProgress(progressForDistance(currentDistanceMeters))
@@ -920,6 +1093,11 @@ class GoogleMap3DContainer(
     val parsed = prepared.parsed
     val points = parsed.points
     pauseAnimationInternal()
+    if (isDioramaMode) {
+      stopDioramaOrbit()
+      removeDioramaPolyline()
+      dioramaFraming = null
+    }
     clearTraveledPolylines()
     clearMilestoneMarkers()
     // A new track invalidates any user pan/roll captured on the previous route, unless a
@@ -941,6 +1119,11 @@ class GoogleMap3DContainer(
       currentDistanceMeters = 0.0
       hasSmoothedHeading = false
       isCompleted = false
+      if (isDioramaMode) {
+        stopDioramaOrbit()
+        removeDioramaPolyline()
+        dioramaFraming = null
+      }
       return
     }
 
@@ -964,6 +1147,14 @@ class GoogleMap3DContainer(
 
     rebuildTraveledPolylineAtDistance(currentDistanceMeters)
     emitProgress(progressForDistance(currentDistanceMeters))
+
+    if (isDioramaMode) {
+      applyDioramaFraming(resetHeading = true)
+      if (desiredPlaying && !isCompleted && !isAnimating) {
+        resumeFlyoverFromCurrentDistance()
+      }
+      return
+    }
 
     if (desiredPlaying && !isCompleted) {
       snapCameraToCurrentDistance()
@@ -1008,7 +1199,10 @@ class GoogleMap3DContainer(
     return LatLngAltitude(point.latitude, point.longitude, 0.0)
   }
 
-  private fun buildPolylineOptions(path: List<LatLngAltitude>): PolylineOptions {
+  private fun buildPolylineOptions(
+    path: List<LatLngAltitude>,
+    zIndex: Int = POLYLINE_Z_INDEX
+  ): PolylineOptions {
     return PolylineOptions().apply {
       setPath(path)
       setAltitudeMode(AltitudeMode.CLAMP_TO_GROUND)
@@ -1017,7 +1211,7 @@ class GoogleMap3DContainer(
       setOuterColor(Color.WHITE)
       setOuterWidth(DEFAULT_OUTER_WIDTH_RATIO)
       setDrawsOccludedSegments(false)
-      setZIndex(POLYLINE_Z_INDEX)
+      setZIndex(zIndex)
     }
   }
 
@@ -1204,6 +1398,7 @@ class GoogleMap3DContainer(
   // ---------------------------------------------------------------------------
 
   private fun snapCameraToCurrentDistance() {
+    if (isDioramaMode) return
     val map = googleMap3D ?: return
     if (currentTrack.size < 2) return
     stopInitialGlide()
@@ -1436,6 +1631,7 @@ class GoogleMap3DContainer(
     if (isInitialGliding) return
     val map = googleMap3D ?: return
     if (currentTrack.size < 2) return
+    val effectiveEndIndex = if (isDioramaMode) currentTrack.lastIndex else endSourceIndex
 
     if (startMarker == null) {
       startMarker = addExtrudedMarker(
@@ -1447,7 +1643,7 @@ class GoogleMap3DContainer(
     }
 
     val summitIdx = summitSourceIndex
-    if (summitIdx in currentTrack.indices && endSourceIndex >= summitIdx) {
+    if (summitIdx in currentTrack.indices && effectiveEndIndex >= summitIdx) {
       if (summitMarker == null) {
         val summit = currentTrack[summitIdx]
         val elevLabel = "Summit · ${summit.altitude.roundToLong()} m"
@@ -1463,7 +1659,7 @@ class GoogleMap3DContainer(
       summitMarker = null
     }
 
-    if (endSourceIndex >= currentTrack.lastIndex) {
+    if (effectiveEndIndex >= currentTrack.lastIndex) {
       if (finishMarker == null) {
         finishMarker = addExtrudedMarker(
           map = map,
@@ -1648,10 +1844,12 @@ class GoogleMap3DContainer(
       renderedCenterAltitude += (currentAltitude - renderedCenterAltitude) * altitudeAlpha
     }
 
-    try {
-      map.setCamera(buildCamera(currentLatitude, currentLongitude, smoothedHeadingDegrees, renderedTilt, renderedRange))
-    } catch (e: Exception) {
-      Log.w(TAG, "Error updating 3D camera frame", e)
+    if (!isDioramaMode) {
+      try {
+        map.setCamera(buildCamera(currentLatitude, currentLongitude, smoothedHeadingDegrees, renderedTilt, renderedRange))
+      } catch (e: Exception) {
+        Log.w(TAG, "Error updating 3D camera frame", e)
+      }
     }
 
     val reachedEnd = currentDistanceMeters >= totalTrackDistance - COMPLETION_EPSILON_METERS
@@ -1676,7 +1874,9 @@ class GoogleMap3DContainer(
       stopFrameLoop()
       isCompleted = true
       onFlyoverComplete(emptyMap())
-      startFinishOrbit()
+      if (!isDioramaMode) {
+        startFinishOrbit()
+      }
       return
     }
 
@@ -1885,6 +2085,9 @@ class GoogleMap3DContainer(
     private const val CAMERA_ABSOLUTE_OFFSET_METERS = 10.0
     private const val CAMERA_ALTITUDE_SMOOTHING_TAU_SEC = 1.0
     private const val POLYLINE_Z_INDEX = 10
+    private const val DIORAMA_POLYLINE_Z_INDEX = 9
+    private const val DIORAMA_TILT_DEGREES = 50.0
+    private const val DIORAMA_ORBIT_DEGREES_PER_SECOND = 8.0
     private const val DEFAULT_SPEED_MULTIPLIER = 1.0
     private const val MIN_SPEED_MULTIPLIER = 0.25
     private const val MAX_SPEED_MULTIPLIER = 16.0

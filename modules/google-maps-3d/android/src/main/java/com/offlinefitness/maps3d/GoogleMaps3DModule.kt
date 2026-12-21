@@ -56,6 +56,10 @@ class GoogleMaps3DModule : Module() {
         view.setCustomCameraMode(customCameraMode == true)
       }
 
+      Prop("dioramaMode") { view: GoogleMap3DContainer, dioramaMode: Boolean? ->
+        view.setDioramaMode(dioramaMode == true)
+      }
+
       Prop("mapMode") { view: GoogleMap3DContainer, mapMode: String? ->
         view.setMapMode(mapMode)
       }

@@ -37,6 +37,8 @@ export interface GoogleMaps3DNativeViewProps {
   cameraTilt?: number;
   cameraRange?: number;
   customCameraMode?: boolean;
+  /** Whole-route high-angle overview with slow orbit. */
+  dioramaMode?: boolean;
   /** Stable per-screen key used to retain custom framing across 3D view remounts. */
   customPoseKey?: string;
   mapMode?: Map3DModeType;

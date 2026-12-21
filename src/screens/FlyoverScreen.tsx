@@ -159,6 +159,7 @@ interface FlyoverMapBodyProps {
   cameraTilt: number;
   cameraRange: number;
   customCameraMode: boolean;
+  dioramaMode: boolean;
   customPoseKey: string;
   mapMode3D: Map3DModeType;
   initialProgress3D?: number;
@@ -189,6 +190,7 @@ function FlyoverMapBody({
   cameraTilt,
   cameraRange,
   customCameraMode,
+  dioramaMode,
   customPoseKey,
   mapMode3D,
   initialProgress3D,
@@ -238,6 +240,7 @@ function FlyoverMapBody({
           cameraTilt={cameraTilt}
           cameraRange={cameraRange}
           customCameraMode={customCameraMode}
+          dioramaMode={dioramaMode}
           customPoseKey={customPoseKey}
           mapMode={mapMode3D}
           initialProgress={initialProgress3D}
@@ -606,7 +609,10 @@ function resolveHeaderCameraMode(
   cameraPreset: Flyover3DCameraPreset,
   cameraMode: Flyover25DCameraMode
 ): FlyoverCameraMode {
-  return renderMode === '3d' && cameraPreset === 'custom' ? 'custom' : cameraMode;
+  if (renderMode !== '3d') return cameraMode;
+  if (cameraPreset === 'custom') return 'custom';
+  if (cameraPreset === 'diorama') return 'diorama';
+  return cameraMode;
 }
 
 function resolveFlyoverActivityKey(params: RootStackParamList['Flyover3D']): string {
@@ -645,9 +651,12 @@ function resolveSelected3DCameraParams(
   lastNonCustomPreset: Flyover3DCameraPreset,
   reliefScore: number
 ) {
-  const presetForParams = cameraPreset === 'custom' ? lastNonCustomPreset : cameraPreset;
+  const specialPreset = cameraPreset === 'custom' || cameraPreset === 'diorama';
+  const presetForParams = specialPreset ? lastNonCustomPreset : cameraPreset;
   const resolved = resolve3DCameraParams(profile, presetForParams, reliefScore);
-  return cameraPreset === 'custom' ? { ...resolved, label: 'Custom' } : resolved;
+  if (cameraPreset === 'custom') return { ...resolved, label: 'Custom' };
+  if (cameraPreset === 'diorama') return { ...resolved, label: 'Diorama' };
+  return resolved;
 }
 
 export function FlyoverScreen() {
@@ -853,6 +862,7 @@ export function FlyoverScreen() {
         cameraTilt={camera3D.tilt}
         cameraRange={camera3D.range}
         customCameraMode={cameraPreset3D === 'custom'}
+        dioramaMode={cameraPreset3D === 'diorama'}
         customPoseKey={route.key}
         mapMode3D={mapMode3D}
         initialProgress3D={initialProgress3D}

@@ -30,6 +30,12 @@ describe('FlyoverHeader', () => {
     expect(queryByText('Walk 09:00')).toBeNull();
   });
 
+  it('labels the Diorama 3D camera mode', () => {
+    const { getByLabelText } = render(wrap(<FlyoverHeader {...baseProps} cameraMode="diorama" />));
+
+    expect(getByLabelText('Camera mode: Diorama. Tap to change.')).toBeTruthy();
+  });
+
   it('keeps the activity title announced on the close button accessibility label', () => {
     const { getByLabelText } = render(wrap(<FlyoverHeader {...baseProps} />));
 

@@ -116,6 +116,7 @@ jest.mock('../../src/components/GoogleMap3DFlyover', () => {
     return ReactModule.createElement(View, {
       testID: 'mock-flyover-3d',
       customCameraMode: props.customCameraMode,
+      dioramaMode: props.dioramaMode,
       customPoseKey: props.customPoseKey
     });
   });
@@ -164,6 +165,24 @@ describe('FlyoverScreen', () => {
     expect(getByTestId('camera-mode-label').props.children).toBe('custom');
     expect(getByTestId('mock-flyover-3d').props.customCameraMode).toBe(true);
     expect(getByTestId('mock-flyover-3d').props.customPoseKey).toBe('flyover-route-key');
+  });
+
+  it('selects Diorama mode and forwards it to the native 3D map', () => {
+    const { getByTestId } = render(wrap(<FlyoverScreen />));
+
+    for (let step = 0; step < 5; step += 1) {
+      fireEvent.press(getByTestId('cycle-camera'));
+      if (getByTestId('camera-mode-label').props.children === 'diorama') break;
+    }
+
+    expect(getByTestId('camera-mode-label').props.children).toBe('diorama');
+    expect(getByTestId('mock-flyover-3d').props.dioramaMode).toBe(true);
+    expect(getByTestId('mock-flyover-3d').props.customCameraMode).toBe(false);
+
+    fireEvent.press(getByTestId('cycle-camera'));
+    expect(getByTestId('camera-mode-label').props.children).toBe('custom');
+    expect(getByTestId('mock-flyover-3d').props.dioramaMode).toBe(false);
+    expect(getByTestId('mock-flyover-3d').props.customCameraMode).toBe(true);
   });
 
   it('switches to the 2.5D renderer without the custom mode and back to 3D', () => {

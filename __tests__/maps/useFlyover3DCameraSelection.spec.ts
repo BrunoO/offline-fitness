@@ -26,8 +26,15 @@ describe('useFlyover3DCameraSelection', () => {
     act(() => {
       result.current.handleCycleCamera();
     });
+    expect(result.current.cameraPreset3D).toBe('diorama');
+    // Diorama keeps the last standard preset as the fallback for Custom.
+    expect(result.current.lastNonCustomCameraPreset).toBe('chase');
+
+    act(() => {
+      result.current.handleCycleCamera();
+    });
     expect(result.current.cameraPreset3D).toBe('custom');
-    // The non-custom preset remembers what was active before Custom.
+    // The non-custom preset remembers what was active before Custom/Diorama.
     expect(result.current.lastNonCustomCameraPreset).toBe('chase');
 
     act(() => {

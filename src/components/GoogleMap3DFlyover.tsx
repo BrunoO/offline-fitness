@@ -25,6 +25,8 @@ export interface GoogleMap3DFlyoverProps {
   cameraTilt?: number;
   cameraRange?: number;
   customCameraMode?: boolean;
+  /** Whole-route high-angle overview with slow orbit. */
+  dioramaMode?: boolean;
   /** Stable per-screen key used to retain custom framing across 3D view remounts. */
   customPoseKey?: string;
   mapMode?: Map3DModeType;
@@ -92,6 +94,7 @@ export function GoogleMap3DFlyover({
   cameraTilt = DEFAULT_CAMERA_TILT,
   cameraRange = DEFAULT_CAMERA_RANGE,
   customCameraMode = false,
+  dioramaMode = false,
   customPoseKey,
   mapMode = 'HYBRID',
   initialProgress,
@@ -157,6 +160,7 @@ export function GoogleMap3DFlyover({
         cameraTilt={cameraTilt}
         cameraRange={cameraRange}
         customCameraMode={customCameraMode}
+        dioramaMode={dioramaMode}
         customPoseKey={customPoseKey}
         mapMode={mapMode}
         initialProgress={initialProgress}

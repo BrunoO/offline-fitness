@@ -26,6 +26,7 @@ const CAMERA_MODE_LABEL: Record<FlyoverCameraMode, string> = {
   follow: 'Follow',
   'north-up': 'North-Up',
   overview: 'Overview',
+  diorama: 'Diorama',
   custom: 'Custom'
 };
 
@@ -33,6 +34,7 @@ const CAMERA_MODE_ICON: Record<FlyoverCameraMode, React.ComponentProps<typeof Io
   follow: 'videocam-outline',
   'north-up': 'compass-outline',
   overview: 'scan-outline',
+  diorama: 'cube-outline',
   custom: 'options-outline'
 };
 

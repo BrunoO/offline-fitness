@@ -6,6 +6,9 @@ import {
 } from '@/utils/flyover3DConfig';
 import type { FlyoverRenderMode } from '../components/FlyoverHeader';
 
+const isSpecialPreset = (preset: Flyover3DCameraPreset): boolean =>
+  preset === 'custom' || preset === 'diorama';
+
 export interface Flyover3DCameraSelection {
   cameraPreset3D: Flyover3DCameraPreset;
   lastNonCustomCameraPreset: Flyover3DCameraPreset;
@@ -38,23 +41,31 @@ export function useFlyover3DCameraSelection(
   const activeManualPreset =
     manualPreset !== null && manualPreset.activityKey === activityKey ? manualPreset : null;
   const cameraPreset3D: Flyover3DCameraPreset = activeManualPreset?.preset ?? optimalCameraPreset;
-  const lastNonCustomCameraPreset: Flyover3DCameraPreset =
-    cameraPreset3D === 'custom'
-      ? (activeManualPreset?.fallbackPreset ?? optimalCameraPreset)
-      : cameraPreset3D;
+  const lastNonCustomCameraPreset: Flyover3DCameraPreset = isSpecialPreset(cameraPreset3D)
+    ? (activeManualPreset?.fallbackPreset ?? optimalCameraPreset)
+    : cameraPreset3D;
 
   const handleCycleCamera = useCallback(() => {
     if (renderMode === '3d') {
       const nextPreset = NEXT_3D_CAMERA_PRESET[cameraPreset3D];
+      const currentFallback = activeManualPreset?.fallbackPreset ?? optimalCameraPreset;
+      const standardPreset = isSpecialPreset(cameraPreset3D) ? currentFallback : cameraPreset3D;
       setManualPreset({
         activityKey,
         preset: nextPreset,
-        fallbackPreset: nextPreset === 'custom' ? cameraPreset3D : nextPreset
+        fallbackPreset: isSpecialPreset(nextPreset) ? standardPreset : nextPreset
       });
       return;
     }
     onCycle25DCamera();
-  }, [renderMode, onCycle25DCamera, cameraPreset3D, activityKey]);
+  }, [
+    renderMode,
+    onCycle25DCamera,
+    cameraPreset3D,
+    activityKey,
+    activeManualPreset,
+    optimalCameraPreset
+  ]);
 
   return { cameraPreset3D, lastNonCustomCameraPreset, handleCycleCamera };
 }
