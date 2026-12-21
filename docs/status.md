@@ -130,6 +130,7 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Finish-orbit playback-stop fix**: the native 10 s finish orbit (`flyCameraAround`, one 360° round at ≥900 m range) was being immediately cancelled on natural completion because `onFlyoverComplete` caused JS to send `isPlaying=false` back to the container, whose `pauseAnimationInternal` → `stopFrameLoop` → `stopFinishOrbit` stopped it. `setIsPlaying(false)` now preserves a completed, non-animating finish orbit (pure rule `CustomCameraPoseRules.shouldKeepFinishOrbitOnPlaybackStop` + JVM test); explicit touch, seek, restart, replay, host-pause and unmount paths still stop/replace it normally. Device verification (Pixel 7 debug build): completion screenshots changed across the 10 s orbit window and settled to a stable final view afterward; `test_flyover_device.sh --check-only` passed (0 crashes/errors).
 - **Custom 3D flyover camera completion**:
   - Custom heading is now authoritative: captured heading is kept through frame smoothing and `resetCameraFraming`/`snapCameraToCurrentDistance` instead of decaying toward the route direction.
   - Capture is gated on map/track readiness and not during the intro glide or finish orbit: selecting Custom during the dive defers capture to dive end (without capturing the orbital view); leaving custom during the dive lets the dive finish into the selected preset; selection before map/track readiness is resolved after track apply.

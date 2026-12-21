@@ -85,5 +85,11 @@ internal object CustomCameraPoseRules {
     isCompleted: Boolean
   ): Boolean = isCustomMode && !hasCapturedPose && isCompleted
 
+  fun shouldKeepFinishOrbitOnPlaybackStop(
+    isCompleted: Boolean,
+    isOrbitingFinish: Boolean,
+    isAnimating: Boolean
+  ): Boolean = isCompleted && isOrbitingFinish && !isAnimating
+
   fun normalizeRoll(degrees: Double): Double = ((degrees % 360.0) + 360.0) % 360.0
 }

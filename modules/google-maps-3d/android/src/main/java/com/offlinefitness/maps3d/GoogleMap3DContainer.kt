@@ -680,9 +680,16 @@ class GoogleMap3DContainer(
       if (!isAnimating) {
         resumeFlyoverFromCurrentDistance()
       }
-    } else {
+    } else if (!CustomCameraPoseRules.shouldKeepFinishOrbitOnPlaybackStop(
+        isCompleted = isCompleted,
+        isOrbitingFinish = isOrbitingFinish,
+        isAnimating = isAnimating
+      )
+    ) {
       pauseAnimationInternal()
     }
+    // Completion dispatches `onFlyoverComplete`, and JS echoes isPlaying=false back
+    // through this prop; the finish orbit must outlive that prop round-trip.
   }
 
   fun setSpeedMultiplier(multiplier: Double?) {
