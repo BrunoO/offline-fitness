@@ -828,7 +828,7 @@ export function FlyoverScreen() {
     return computeElevationHysteresisGain(finiteAltitudes);
   }, [stream]);
 
-  const { cameraPreset3D, lastNonCustomCameraPreset, handleCycleCamera } =
+  const { cameraPreset3D, lastNonCustomCameraPreset, handleCycleCamera, exitDioramaToFlight } =
     useFlyover3DCameraSelection(
       routeActivityKey,
       renderMode,
@@ -836,6 +836,12 @@ export function FlyoverScreen() {
       playback.totalDistanceMeters,
       elevationGainMeters
     );
+  const handleTogglePlayWithCamera = useCallback(() => {
+    if (renderMode === '3d' && cameraPreset3D === 'diorama') {
+      exitDioramaToFlight();
+    }
+    handleTogglePlay();
+  }, [cameraPreset3D, exitDioramaToFlight, handleTogglePlay, renderMode]);
 
   const sport3DProfile = resolveSport3DProfile(activityType, playback.totalDistanceMeters);
   const reliefScore = computeReliefScore(playback.totalDistanceMeters, elevationGainMeters);
@@ -902,7 +908,7 @@ export function FlyoverScreen() {
         onCycleCamera={handleCycleCamera}
         onToggleRenderMode={handleToggleRenderMode}
         onToggleTheaterMode={handleToggleTheaterMode}
-        onTogglePlay={handleTogglePlay}
+        onTogglePlay={handleTogglePlayWithCamera}
         onRestart={handleRestart}
         onSeek={handleSeek}
         onSlidingStart={handleSlidingStart}

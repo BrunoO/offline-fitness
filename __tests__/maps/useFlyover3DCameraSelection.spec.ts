@@ -31,6 +31,17 @@ describe('useFlyover3DCameraSelection', () => {
     expect(result.current.lastNonCustomCameraPreset).toBe('chase');
 
     act(() => {
+      result.current.exitDioramaToFlight();
+    });
+    expect(result.current.cameraPreset3D).toBe('chase');
+    expect(result.current.lastNonCustomCameraPreset).toBe('chase');
+
+    // Re-enter Diorama through the cycle to verify Custom fallback remains standard.
+    act(() => {
+      result.current.handleCycleCamera();
+    });
+    expect(result.current.cameraPreset3D).toBe('diorama');
+    act(() => {
       result.current.handleCycleCamera();
     });
     expect(result.current.cameraPreset3D).toBe('custom');
@@ -39,6 +50,17 @@ describe('useFlyover3DCameraSelection', () => {
 
     act(() => {
       result.current.handleCycleCamera();
+    });
+    expect(result.current.cameraPreset3D).toBe('drone');
+  });
+
+  it('only exits Diorama when it is the active preset', () => {
+    const { result } = renderHook(() =>
+      useFlyover3DCameraSelection('activity-1', '3d', jest.fn(), 2000, 80)
+    );
+
+    act(() => {
+      result.current.exitDioramaToFlight();
     });
     expect(result.current.cameraPreset3D).toBe('drone');
   });

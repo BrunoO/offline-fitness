@@ -13,6 +13,8 @@ export interface Flyover3DCameraSelection {
   cameraPreset3D: Flyover3DCameraPreset;
   lastNonCustomCameraPreset: Flyover3DCameraPreset;
   handleCycleCamera: () => void;
+  /** Leave the overview preset and restore the last standard flight preset. */
+  exitDioramaToFlight: () => void;
 }
 
 /**
@@ -67,5 +69,21 @@ export function useFlyover3DCameraSelection(
     optimalCameraPreset
   ]);
 
-  return { cameraPreset3D, lastNonCustomCameraPreset, handleCycleCamera };
+  const exitDioramaToFlight = useCallback(() => {
+    if (cameraPreset3D !== 'diorama') return;
+    const fallback = activeManualPreset?.fallbackPreset ?? optimalCameraPreset;
+    const standardPreset = isSpecialPreset(fallback) ? optimalCameraPreset : fallback;
+    setManualPreset({
+      activityKey,
+      preset: standardPreset,
+      fallbackPreset: standardPreset
+    });
+  }, [activityKey, activeManualPreset, cameraPreset3D, optimalCameraPreset]);
+
+  return {
+    cameraPreset3D,
+    lastNonCustomCameraPreset,
+    handleCycleCamera,
+    exitDioramaToFlight
+  };
 }

@@ -96,7 +96,15 @@ jest.mock('@/features/maps', () => {
         })
       ),
     FlyoverHud: () => ReactModule.createElement(View, { testID: 'mock-flyover-hud' }),
-    FlyoverControls: () => ReactModule.createElement(View, { testID: 'mock-flyover-controls' }),
+    FlyoverControls: (props: { onTogglePlay: () => void }) =>
+      ReactModule.createElement(
+        View,
+        { testID: 'mock-flyover-controls' },
+        ReactModule.createElement(TouchableOpacity, {
+          testID: 'mock-toggle-play',
+          onPress: props.onTogglePlay
+        })
+      ),
     Flyover25DRenderer: (props: { cameraMode: string }) =>
       ReactModule.createElement(View, { testID: 'mock-flyover-25d', cameraMode: props.cameraMode })
   };
@@ -183,6 +191,26 @@ describe('FlyoverScreen', () => {
     expect(getByTestId('camera-mode-label').props.children).toBe('custom');
     expect(getByTestId('mock-flyover-3d').props.dioramaMode).toBe(false);
     expect(getByTestId('mock-flyover-3d').props.customCameraMode).toBe(true);
+  });
+
+  it('exits Diorama to the previous flight camera and starts playback on Play', () => {
+    const { getByTestId } = render(wrap(<FlyoverScreen />));
+
+    for (let step = 0; step < 5; step += 1) {
+      fireEvent.press(getByTestId('cycle-camera'));
+      if (getByTestId('camera-mode-label').props.children === 'diorama') break;
+    }
+    expect(getByTestId('mock-flyover-3d').props.dioramaMode).toBe(true);
+
+    fireEvent.press(getByTestId('mock-toggle-play'));
+
+    expect(getByTestId('camera-mode-label').props.children).not.toBe('diorama');
+    expect(getByTestId('mock-flyover-3d').props.dioramaMode).toBe(false);
+    const latestNativeProps = mockFlyover3DProps.mock.calls.at(-1)?.[0] as
+      | { isPlaying?: boolean; dioramaMode?: boolean }
+      | undefined;
+    expect(latestNativeProps?.isPlaying).toBe(true);
+    expect(latestNativeProps?.dioramaMode).toBe(false);
   });
 
   it('switches to the 2.5D renderer without the custom mode and back to 3D', () => {
