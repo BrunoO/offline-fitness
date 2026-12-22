@@ -837,11 +837,13 @@ export function FlyoverScreen() {
       elevationGainMeters
     );
   const handleTogglePlayWithCamera = useCallback(() => {
-    if (renderMode === '3d' && cameraPreset3D === 'diorama') {
+    // Leave the overview only when the press starts playback; pausing while
+    // playing in Diorama must keep the overview camera.
+    if (renderMode === '3d' && cameraPreset3D === 'diorama' && !isPlaying3D) {
       exitDioramaToFlight();
     }
     handleTogglePlay();
-  }, [cameraPreset3D, exitDioramaToFlight, handleTogglePlay, renderMode]);
+  }, [cameraPreset3D, exitDioramaToFlight, handleTogglePlay, isPlaying3D, renderMode]);
 
   const sport3DProfile = resolveSport3DProfile(activityType, playback.totalDistanceMeters);
   const reliefScore = computeReliefScore(playback.totalDistanceMeters, elevationGainMeters);

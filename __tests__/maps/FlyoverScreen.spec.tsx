@@ -213,6 +213,28 @@ describe('FlyoverScreen', () => {
     expect(latestNativeProps?.dioramaMode).toBe(false);
   });
 
+  it('keeps Diorama when pausing during playback', () => {
+    const { getByTestId } = render(wrap(<FlyoverScreen />));
+
+    // Start playback in a flight preset, then cycle into Diorama while playing.
+    fireEvent.press(getByTestId('mock-toggle-play'));
+    for (let step = 0; step < 5; step += 1) {
+      fireEvent.press(getByTestId('cycle-camera'));
+      if (getByTestId('camera-mode-label').props.children === 'diorama') break;
+    }
+    expect(getByTestId('mock-flyover-3d').props.dioramaMode).toBe(true);
+
+    fireEvent.press(getByTestId('mock-toggle-play'));
+
+    expect(getByTestId('camera-mode-label').props.children).toBe('diorama');
+    expect(getByTestId('mock-flyover-3d').props.dioramaMode).toBe(true);
+    const latestNativeProps = mockFlyover3DProps.mock.calls.at(-1)?.[0] as
+      | { isPlaying?: boolean; dioramaMode?: boolean }
+      | undefined;
+    expect(latestNativeProps?.isPlaying).toBe(false);
+    expect(latestNativeProps?.dioramaMode).toBe(true);
+  });
+
   it('switches to the 2.5D renderer without the custom mode and back to 3D', () => {
     const { getByTestId, queryByTestId } = render(wrap(<FlyoverScreen />));
 

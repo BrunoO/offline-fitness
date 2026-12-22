@@ -130,6 +130,7 @@ are imported from a Strava data-export archive (no API subscription, no OAuth).
 
 ## Recent Updates
 
+- **Diorama pause fix**: `handleTogglePlayWithCamera` exited Diorama on every toggle press, including Pause while playing in Diorama. The exit is now gated on starting playback (`!isPlaying3D`); pausing keeps the overview camera. Regression test added to `FlyoverScreen.spec.tsx`. (The companion marker-sync nit from the same review was verified non-issue: `setDioramaMode(false)` already re-syncs markers via `rebuildTraveledPolylineAtDistance`.)
 - **3D Diorama overview camera**:
   - Added `Diorama` as a 3D camera preset in the `Drone → Heli → Chase → Diorama → Custom` cycle, with header label/icon and native `dioramaMode` prop; 2.5D still excludes Diorama/Custom and keeps the last standard preset as the Custom diorama fallback.
   - Native `FlyoverMath.computeDioramaFraming` computes antimeridian-safe bounding-box center, midpoint altitude, screen-friendly heading and a diagonal-derived range (900 m minimum, 5,000 km cap). Diorama renders the full ground-clamped track plus all milestone markers, a 50° oblique camera and a slow 8°/s Choreographer orbit around the fixed route center.
